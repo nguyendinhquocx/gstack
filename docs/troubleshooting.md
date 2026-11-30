@@ -2262,6 +2262,22 @@ but it opens with "Not ready for approval" and has no reply invitation. Exit 1.
 the run is reviewing it) and render again. `--allow-incomplete` exits 0 for a preview,
 but the text still says it is not ready.
 
+<a id="captain-brief-will-reopen"></a>
+### `gstack-owner-brief render --captain: ... (CAPTAIN_BRIEF_WILL_REOPEN)`
+
+**Meaning.** The gate is still pending, and taking its recommendations reopens review
+phases that have a round left under `max_rounds` (`GATE_WILL_REOPEN_REVIEW: yes` under
+`GATE:`). If you relay it now, the owner answers, the next round runs, and any new High or
+Critical finding asks the owner a second time. Exit 1, and the brief is not printed or written.
+
+**Fix.** Fold the fixes that need no owner into draft 2 and run
+`gstack-autoplan revise --out <dir> --plan <draft 2>` while the gate is pending, loop `next`
+through the reopened phases, then relay the new gate: at the round cap it renders cleanly.
+Pass `--allow-reopen` only when the gate holds a real product fork that would make the next
+round throwaway work, or when there is nothing to fold (every recommended change needs the
+owner, or the revise prints `reopened=none`); the warning still prints. The gate's Capy
+`RELAY:` line is left out while this holds.
+
 <a id="pr-shots-input-not-found"></a>
 ### `gstack-pr-shots: ... (PR_SHOTS_INPUT_NOT_FOUND)`
 
@@ -2379,7 +2395,7 @@ whose Plan line differs from the PR body's current line.
 <a id="first-use-play-spec-incomplete"></a>
 ### `gstack-first-use start: ... (FIRST_USE_PLAY_SPEC_INCOMPLETE)`
 
-**Meaning.** The play spec JSON misses one of the ten parts every ask to play or try a build carries (links, device and setup with its `target`, what it is, how to start with its numbered `steps`, controls, how long, what we want to learn, how to report back, known quirks, reply word), or a step writes on the owner's real setup with no `approved_write` naming his approval. The line names each missing part and field. Exit 3. **Fix.** Fill them in ([first-use-check.md](first-use-check.md#play-spec)); "none" is a fine value for known quirks and for a step's writes. Run a step that writes on a realistic copy, or get the owner's lettered approval for that write first.
+**Meaning.** The play spec JSON misses one of the ten parts every ask to play or try a build carries (links, device and setup with its `target`, what it is, how to start with its numbered `steps`, controls, how long, what we want to learn, how to report back, known quirks, reply word), or a step writes on the owner's real setup with no `approved_write` naming his approval, or a web build's `full_house` is missing, malformed, or names a state or waiver file that can't be read or parsed (paths are relative to the play spec). The line names each missing part and field. Exit 3. **Fix.** Fill them in ([first-use-check.md](first-use-check.md#play-spec)); "none" is a fine value for known quirks and for a step's writes. Run a step that writes on a realistic copy, or get the owner's lettered approval for that write first.
 
 <a id="first-use-same-family"></a>
 ### `gstack-first-use start|record|predict: ... (FIRST_USE_SAME_FAMILY)`
@@ -2399,7 +2415,7 @@ whose Plan line differs from the PR body's current line.
 <a id="first-use-refused"></a>
 ### `gstack-first-use check|message: ... (FIRST_USE_REFUSED)`
 
-**Meaning.** The build has not cleared its first-use check, so `message` prints no try-it message and `check` prints no `FIRST_USE: pass` line. The detail lists every reason: `build_mismatch`, `source_changed` (the day-one rows or the owner's quotes changed), `source_missing`, `try_text_changed`, `step_<n>_not_played`, `step_<n>_broken`, `step_<n>_wrong`, `step_<n>_needs_lookup` (the step asks the owner for something an agent could look up or do), `step_<n>_thin` (only for a day-one action, which comes from the owner's words), `step_<n>_evidence_stale`, `link_unchecked`, `link_down`, `link_stale` (over 15 minutes old), `no_predicted_score`, `record_unreadable`. Exit 3. **Fix.** Fix the build or the step and replay it, rerun `links` right before sending, or start a new run for a new build, changed day-one rows or changed quotes.
+**Meaning.** The build has not cleared its first-use check, so `message` prints no try-it message and `check` prints no `FIRST_USE: pass` line. The detail lists every reason: `build_mismatch`, `source_changed` (the day-one rows or the owner's quotes changed), `source_missing`, `try_text_changed`, `step_<n>_not_played`, `step_<n>_broken`, `step_<n>_wrong`, `step_<n>_needs_lookup` (the step asks the owner for something an agent could look up or do), `step_<n>_thin` (only for a day-one action, which comes from the owner's words), `step_<n>_evidence_stale`, `link_unchecked`, `link_down`, `link_stale` (over 15 minutes old), `no_predicted_score`, `record_unreadable`, and for a play spec with crowded screens `full_house_unchecked` (no layout receipt for this build and these frozen state and waiver files), `full_house_open` (cut-off or overlapping text at the declared limits) and `full_house_incomplete` (a state or viewport wasn't measured; the reason names its app-profile code). Exit 3. **Fix.** Fix the build or the step and replay it, rerun `links` right before sending, run `gstack-first-use layout --run <dir>` after fixing a crowded screen, or start a new run for a new build, changed day-one rows or changed quotes.
 
 ## /gstack-ship token budget and fresh-context handoffs (gstack-ship-budget)
 
@@ -4312,6 +4328,36 @@ find out why readers keep fetching (a brief or a checklist that sends them to
 another repository, or a sealed path the policy does not list yet) and start a
 fresh pass under a new `--pass` and `--out`. A third attempt is never automatic.
 
+<a id="collect-same-family"></a>
+### `COLLECT_SAME_FAMILY`
+
+**Meaning.** `gstack-review-dispatch collect` refused the second-model review
+because its model is the same family as the lane's own model (a Claude reader
+checking a Claude lane, for example). The model comes from `--outside-model` or
+the reply's closing `OUTSIDE_STATUS: ... model=<id>` line, the lane's from
+`--native-model`, and each family from its model id. Nothing was merged: a
+same-family read is one voice, never second-model coverage (GST-4140).
+
+**Fix.** Rerun the review on a model from another family (Codex or an OpenAI or
+Google subagent beside a Claude lane). When no other family can run, write a
+file that holds only the reason, not the reply, and collect it with
+`--unavailable '<reason>'`. Missing second-model coverage is recorded as
+unavailable and never blocks shipping.
+
+<a id="outside-voice-record-withheld"></a>
+### `OUTSIDE_VOICE_RECORD_WITHHELD`
+
+**Meaning.** `gstack-review-dispatch verify` found a dirty ledger (a row above
+the verdict line is not `MATCH`, or `VERIFY: dirty`), so it did not print
+`OUTSIDE_VOICE_RECORD:`, and `--outside-voice-out` removed any saved file. A record from a
+ledger that does not verify would not prove who read the diff.
+
+**Fix.** Fix the rows `verify` printed (resend a mismatched brief, collect a
+missing reply, rerun judge), then run `verify` again. Once it prints
+`VERIFY: clean`, it prints the record, and `/gstack-ship` Step 19 passes the
+saved file to `gstack-ship-receipt write --outside-voice`. Never write the
+record by hand.
+
 <a id="execution-unknown"></a>
 ### `EXECUTION_UNKNOWN`
 
@@ -4860,7 +4906,7 @@ renamed JS, TS, Python, Dart or bats test that nothing remaining imports prints
 that still name it, and a deleted test runs its owning suite or says
 `coverage removed: <file> has no remaining test`. These are still this error:
 a removed test that remaining code imports or that a file with no test still
-names, a deleted or renamed Go or Ruby test, a deleted test whose merge-base
+names, a removed test that a symlink the branch keeps still points at, a deleted or renamed Go or Ruby test, a deleted test whose merge-base
 text cannot be read (a symlink, invalid UTF-8, over 1 MiB), any other removed
 path (a renamed source file's old name included), and a modified file whose
 only test the branch deleted. `--explain` prints the reason as `<path>:
@@ -4988,6 +5034,21 @@ needs a larger `--stall-timeout`; `0` disables the stall kill and leaves only
 `--timeout`. The `--remote` gate never stalls: it is bounded by `--timeout`
 (else `timeout_s`), so a gate that waits on CI needs a timeout long enough for
 the CI run.
+
+<a id="pregate-time-limit-hit"></a>
+### `PREGATE: time limit hit`
+
+**Meaning.** `gstack-ship-preflight` or `gstack-ship-release` (`finish`,
+`accept` or `push`) stopped the `gstack-pregate` run it started because the
+whole run passed the step's budget: `--step-timeout`, else `step_timeout_s` in
+the base branch's `.gstack/pregate.json`, else 3600 s. The line names which
+of the three applied. There is no verdict: the tests neither passed nor failed.
+
+**Fix.** Let CI's full run carry the long lanes (map them in
+`ship_lanes_from`, push, `gstack-ci-carry wait --base <base>`, then rerun the
+command), or rerun with a larger `--step-timeout <s>`, or land a larger
+`step_timeout_s` on the base branch for every run. See
+[the step budget](pregate.md#step-timeout).
 
 <a id="pregate-receipt-invalid"></a>
 ### `PREGATE_RECEIPT_INVALID`
@@ -5850,6 +5911,17 @@ what the owner actually said, or answered a `uc` item (a user challenge, a
 reviewer's proposal, a day-one or cut question, or a round-cap approval, which
 only the owner settles) in its own words
 (`--words-by agent:<id>`). Nothing was applied.
+
+On a later gate revision, two kinds of item never cause this. Once the owner
+approved an earlier revision in their own words, with nothing left pending
+there and no later rerun answer, a reviewer's ordering or packaging proposal
+is a `d` item an agent may settle (scope, cost and direction proposals stay `uc`). And a quote, cut or
+day-one question the owner already answered by keeping the plan as it is
+carries that answer forward while what they decided is unchanged (the quote's
+words, its line and the plan's list of cuts), even when a round-2 reviewer flags
+it again. An answer that asked for a change (build the quote, put the cut back)
+is asked again, because the same question coming back means the change did
+not land.
 
 **Fix.** Pass the owner's words verbatim: `--owner-reply "<text>"`,
 `--owner-reply -` to read them from stdin, or `--owner-reply-file <path>`. They
@@ -8712,7 +8784,7 @@ These codes come from `bin/gstack-plain-title`, which /gstack-ship, gstack-post 
 <a id="plain-body-refused"></a>
 ### `PLAIN_BODY: PLAIN_BODY_REFUSED <kind> "<match>" — …`
 
-**Meaning.** The PR body, folded the way gstack-post posts it, breaks the plain shape (docs/writing-prs.md). `visible-lines`: more than three lines or 600 characters show before the first fold. `unfolded`: text sits outside a fold between the first fold and the Agent notes section. `term`: a listed word appears above the Agent notes section (code spans, code blocks, links and quotes are skipped). `receipt-placement`: the /gstack-ship receipt sits outside the Agent notes section, or text follows that section. gstack-post exits 4 and posts nothing, and the Plain title CI check fails, in a repository with `.gstack/plain-titles.json` and for a PR created on or after its `body_since` date; everywhere else, and for comments, these are warnings. **Fix.** Rewrite the body file the way the line says: up to three plain lines first, every other section under a `## ` heading (gstack-post folds it; `gstack-post fold --body-file F` shows the result without posting), and records in the Agent notes section. Then post it again; an edited body reruns the CI check.
+**Meaning.** The PR body, folded the way gstack-post posts it, breaks the plain shape (docs/writing-prs.md). `visible-lines`: more than three lines or 600 characters show before the first fold. `unfolded`: text sits outside a fold between the first fold and the Agent notes section, or a `## ` heading is left open that `unfolded_headings` in `.gstack/plain-titles.json` does not list (a `<!-- gstack-post: keep-unfolded -->` line keeps a section open only where there is no such file). `term`: a listed word appears above the Agent notes section (code spans, code blocks, links and quotes are skipped). `receipt-placement`: the /gstack-ship receipt sits outside the Agent notes section, or text follows that section. gstack-post exits 4 and posts nothing, and the Plain title CI check fails, in a repository with `.gstack/plain-titles.json` and for a PR created on or after its `body_since` date; everywhere else, and for comments, these are warnings. **Fix.** Rewrite the body file the way the line says: up to three plain lines first, every other section under a `## ` heading (gstack-post folds it; `gstack-post fold --body-file F` shows the result without posting), and records in the Agent notes section. A section another check needs open goes in `unfolded_headings` (docs/writing-prs.md#sections-kept-open). Then post it again; an edited body reruns the CI check.
 
 <a id="plain-changelog-refused"></a>
 ### `PLAIN_TITLE: PLAIN_CHANGELOG_REFUSED <kind> "<match>" — …`

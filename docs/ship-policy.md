@@ -1376,9 +1376,13 @@ reports an outside read it cannot prove cross-family (no model from
 the record only when `VERIFY` is clean (`OUTSIDE_VOICE_RECORD_WITHHELD:`
 otherwise). `--outside-voice` also takes pretty-printed JSON or `verify`'s whole
 output. The field is
-optional, so receipts written before it stay valid, and `/gstack-ship`'s Step 19
-write does not pass `--outside-voice` yet: a receipt carries it only when the run
-passes the flag (GST-4140).
+optional, so receipts written before it stay valid. `/gstack-ship` runs
+`verify --outside-voice-out .gstack/tmp/outside-voice.json`, which saves the record
+only when `VERIFY` is clean, and Step 19's write passes `--outside-voice` with that
+file whenever it exists (GST-4140). Codex's closing `OUTSIDE_STATUS:` line in
+Step 11 names `model=` and `family=`, so a Codex read collected without
+`--outside-model` still proves its family. A closing `OUTSIDE_STATUS: unverified`
+records the read as `unavailable`, though its findings still merge.
 
 **`design`.** On a rendered-UI diff (`gstack-diff-scope` reports
 `SCOPE_FRONTEND=true` for the committed range, which counts CSS, views,
@@ -3492,6 +3496,15 @@ another project. The keys:
 | `exempt_branch_prefixes` | Branch prefixes that gstack's own tools generate; those branches are not checked, and their bodies only warn. |
 | `replace_default_terms` | `true` uses `terms` alone; by default gstack's own list (outside voice, pregate, receipt, ledger, fix-check, carry, stamp, restamp, train, lane, soak and their plurals) is added to it. |
 | `body_since` | A date: the body shape refuses only for PRs created on or after it (default: `since`), so open PRs are not broken by the new rule. |
+| `unfolded_headings` | Heading texts, without the `## ` and in any case, of PR body sections that another check in the repository reads, such as `Wall of shame review report`. gstack-post leaves those sections open where they are, and the body shape check does not count them against the three-line limit or as text outside a fold. Listed words and receipt placement are still checked there ([writing-prs.md](writing-prs.md#sections-kept-open)). |
+
+The smallest valid file is
+`{"codes": [], "terms": [], "replace_default_terms": true, "since": "YYYY-MM-DD"}`,
+plus `unfolded_headings` if you need it. Any file turns on refusals: a
+`word(scope):` title prefix and a body that breaks the shape are refused for PRs
+opened on or after `since`. A repository that only needs one section kept
+open, and wants no other checks, can skip the file and use the
+`<!-- gstack-post: keep-unfolded -->` line under that heading instead.
 
 gstack's own file lists its tracker prefixes (GST, GSTA, GBRA, GEVA, FOUN, HARN,
 ALPH) and R-numbers (`R76`), the crew and Captain names, and the words last

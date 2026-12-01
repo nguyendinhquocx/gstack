@@ -29,11 +29,13 @@ import { FILES, RunError, journal as journalRow, now, readDecisions, voiceRows, 
 import { applyCapChoices, pendingDeltas, releaseUndispatched, roundCap, roundOf } from './autoplan-budget';
 import { evaluateCarry, gateEvidence, voidPendingCheck } from './autoplan-carry';
 import { buildEli5, capyRelayLine } from './captain-brief';
-import { FINDING_ORIGIN, RULING_ORIGIN, openEarlier, previousReview, reviewRows, settledIds } from './autoplan-confirm';
+import { FINDING_ORIGIN, RULING_ORIGIN, carriedFindings, openEarlier, previousReview, reviewRows, settledIds } from './autoplan-confirm';
 import { lineText } from './autoplan-owner-text';
 import { blockingProposal, confirmDirectionItem, dayOneItems, directionIsOwners, gateOwnerWords, heaviestChanges, narrowedQuoteOf, ownerApprovedEarlier, ownerContext, ownerQuoteOf, ownerSettled, proposalItem, type ChallengeRow, type NewItem } from './autoplan-gate-items';
 import { phaseClose } from './autoplan-timing';
 import { agentWords, ANSWERED_BY_RE, applyReply, autoDefault, decisionId, decisionRows, keepDirection, legacyRecHash, parseReply, pendingHint, recHash, replyShape, validateGateList, type GateChoice, type GateItem, type GateList, type GateOption, type ParsedReply } from './gate-list';
+import { choiceMismatch } from './choice-page';
+import { expectedChoiceId, resolveGateReply } from './owner-brief-choice';
 import type { DecisionRow, FindingRow } from './headless-artifacts';
 import { readJsonl, sha256File } from './headless-artifacts';
 import { closeDraftDirectionsFile, loadBriefInputs } from './owner-brief';
@@ -279,24 +281,35 @@ export function buildGate(state: RunState, gateRev: number): GateList {
         continue;
       }
       if (!f.user_challenge || !directionIsOwners(owner, [f])) continue;
+      challenged.add(f.id);
       const why = `one voice (${f.voice}) recommends changing your stated direction${carried.includes(f) ? '; raised in an earlier round and still open' : ''}`;
       if (reran && !f.changes) { push(agentDecision(`d${++d}`, `${f.title} [${f.id}]`, phase, why), f.id); continue; }
       if (!quoted) { kept.push(`d${d + 1}`); keptIds.push(f.id); }
       push({ id: `d${++d}`, title: `${f.title} [${f.id}]`, kind: 'auto', recommended: 'a', phase, item_class: 'challenge1', why, ...(f.changes ? { changes: f.changes } : {}),
         cost: `b reopens ${phase}${phase === 'eng' ? '' : ' and eng'}`, options: [KEEP('keep your direction'), { key: 'b', text: 'accept the change', changes_plan: true }] }, f.id);
     }
-    // An open Critical or High finding the items above do not cover: rec applies its fix to the plan.
+    // An open Critical or High finding the items above do not cover: rec applies its fix to the plan. An earlier round's
+    // finding or disagree item nobody answered (a pre-owner revise archived its gate) comes back in the shape it was asked.
     const pairedOutside = new Set(twins.values());
-    for (const f of [...native, ...outside] as Array<FindingRow & { user_challenge?: boolean; settled_by?: string }>) {
-      if (f.voice === 'outside' && pairedOutside.has(f.id)) continue;
-      const group = [f, ...(twins.has(f.id) ? [byId.get(twins.get(f.id)!)!] : [])] as Array<FindingRow & { user_challenge?: boolean; settled_by?: string }>;
+    const groups = [...native, ...outside].filter(f => !(f.voice === 'outside' && pairedOutside.has(f.id))).map(f => ({ rows: [f, ...(twins.has(f.id) ? [byId.get(twins.get(f.id)!)!] : [])], earlier: false }));
+    const stillOpen = '; raised in an earlier round and still open (the plan was revised before its gate was answered)';
+    for (const g of carriedFindings(state, phase, [...native, ...outside])) {
+      const n = g.rows.find(r => r.voice === 'native'), o = g.rows.find(r => r.voice === 'outside');
+      if (g.answered || g.rows.some(r => challenged.has(r.id))) continue;
+      if (g.item_class !== 'disagree' || !n || !o) { groups.push({ rows: g.rows, earlier: true }); continue; }
+      push({ id: `d${++d}`, title: `${n.title} [${n.id} vs ${o.id}]`, kind: 'auto', recommended: 'a', phase, item_class: 'disagree',
+        why: `voices disagree: native ${n.severity}, outside ${o.severity}${stillOpen}`, cost: `b reopens ${phase}${phase === 'eng' ? '' : ' and eng'}`,
+        options: [{ key: 'a', text: `native position (${n.severity})`, changes_plan: false }, { key: 'b', text: `outside position (${o.severity})`, changes_plan: true }] }, `${n.id}+${o.id}`);
+    }
+    for (const { rows, earlier } of groups) {
+      const group = rows as Array<FindingRow & { user_challenge?: boolean; settled_by?: string }>, f = group[0]!;
       if (group.some(g => challenged.has(g.id) || (g.user_challenge && directionIsOwners(owner, [g])) || g.settled_by)) continue;
       const severity = group.some(g => g.severity === 'Critical') ? 'Critical' : group.some(g => g.severity === 'High') ? 'High' : null;
       if (!severity) continue;
       const ids = group.map(g => g.id);
       const fixes = [...new Set(group.map(g => g.resolution).filter((r): r is string => !!r))];
       push({ id: `d${++d}`, title: `${severity}: ${f.title} [${ids.join(' + ')}]`, kind: 'auto', recommended: 'a', phase, item_class: 'finding', finding: ids,
-        why: `an open ${severity} finding (${group.map(g => g.voice).join(' + ')}); rec applies its fix to the plan`, cost: `a reopens ${phase}${phase === 'eng' ? '' : ' and eng'} once the plan is revised`,
+        why: `an open ${severity} finding (${group.map(g => g.voice).join(' + ')}); rec applies its fix to the plan${earlier ? stillOpen : ''}`, cost: `a reopens ${phase}${phase === 'eng' ? '' : ' and eng'} once the plan is revised`,
         options: [{ key: 'a', text: `apply the fix to the plan: ${fixes.length ? fixes.join('; ') : `resolve "${f.title}"`}`, changes_plan: true }, { key: 'b', text: 'carry it into the build as a blocking task (no plan change)', changes_plan: false }] }, ids.join('+'), FINDING_ORIGIN);
     }
   }
@@ -470,7 +483,12 @@ export function answerGate(state: RunState, gateRev: number, reply: string, answ
   const list = JSON.parse(fs.readFileSync(gateFile, 'utf8')) as GateList;
   const rows = readDecisions(state.out);
   const prior = Object.fromEntries(rows.filter(r => r.gate_rev === list.gate_rev && r.chosen != null && r.status !== 'pending' && r.label).map(r => [r.label!.toLowerCase(), r.chosen!]));
-  const parsed = parseReply(reply, list, gateRev, prior);
+  const expected = expectedChoiceId(state.out, list, prior);
+  const resolved = (text: string) => { const r = resolveGateReply(text, list, prior, expected); if (!r.ok) throw new RunError('CHOICE_ID_MISMATCH', choiceMismatch(r), 3); return r; };
+  const resolve = (text: string) => resolved(text).reply;
+  // A reply carrying this gate's choice id was copied from a page bound to these recommendations: it binds as --rec-hash does.
+  if (o.recHash === undefined && [reply, o.ownerReply].some(t => t !== undefined && resolved(t).bound)) o = { ...o, recHash: recHash(list) };
+  const parsed = parseReply(resolve(reply), list, gateRev, prior);
   if (parsed.error === 'GATE_REV_STALE') throw new RunError('GATE_REV_STALE', `reply names gate_rev=${gateRev}, current gate_rev=${list.gate_rev}`, 3);
   if (!parsed.valid) throw new RunError('GATE_REPLY_UNPARSED', parsed.error === 'GATE_EMPTY' ? 'empty reply' : `unparsed: ${parsed.unparsed.join(', ')}`);
   const currentHash = recHash(list);
@@ -480,14 +498,14 @@ export function answerGate(state: RunState, gateRev: number, reply: string, answ
   if (parsed.mode === 'rec' && list.rec_rev === undefined && o.recHash === undefined) throw new RunError('GATE_REC_STALE', `this gate was written before \`rec\`/\`all\` took plan changes (gate.json has no rec_rev), so the owner saw a different meaning; render it again (gstack-gate render ${gateFile} --all), relay it, and answer with --rec-hash ${currentHash}, or reply with explicit <id><option> tokens`, 3);
   const takesRecs = parsed.mode === 'rec' || parsed.choices.some(c => c.id === 'p1' && c.chosen === 'b' && !c.prior);
   if (takesRecs && (list.rec_rev ?? 0) > 0 && o.recHash === undefined) throw new RunError('GATE_REC_STALE', `recommend changed this gate (rec_rev=${list.rec_rev}); \`rec\` and \`p1b\` take its recommendations, so pass --rec-hash from the render the owner saw (current rec_hash=${currentHash})`, 3);
-  const ownerParsed = o.ownerReply !== undefined && !o.carry ? checkOwnerReply(list, gateRev, prior, parsed, o.ownerReply) : undefined;
+  const ownerParsed = o.ownerReply !== undefined && !o.carry ? checkOwnerReply(list, gateRev, prior, parsed, resolve(o.ownerReply)) : undefined;
   const provenance = o.carry ? { owner_reply: o.carry.words, carried_gate_from: o.carry.from, carried_gate_rev: o.carry.gate_rev, carry_reason: o.carry.reason, ...(o.carry.by ? { carried_answered_by: o.carry.by } : {}) }
     : o.ownerReply !== undefined && o.wordsBy ? { answer_words: o.ownerReply, answer_words_parsed: ownerParsed!.valid, words_by: o.wordsBy }
     : o.ownerReply !== undefined ? { owner_reply: o.ownerReply, owner_reply_parsed: ownerParsed!.valid } : {};
   const agent = agentWords(provenance);
   const challenges = agent ? parsed.choices.filter(c => !c.prior && c.kind === 'approval' && c.id !== 'p1').map(c => c.id) : [];
   if (challenges.length) throw new RunError('OWNER_REPLY_REQUIRED', `${challenges.map(id => `${id} is ${list.items.find(i => i.id === id)!.cap ? 'a round-cap approval' : 'a user challenge'} only the owner can settle`).join('; ')}, and this reply is in ${agent}'s own words (--words-by); relay the owner's words with --owner-reply "<text>" and no --words-by, or leave ${challenges.join(', ')} out of the reply; nothing was applied`, 3);
-  const shape = o.carry || o.wordsBy ? undefined : replyShape(o.ownerReply ?? reply, list, ownerParsed ?? parsed);
+  const shape = o.carry || o.wordsBy ? undefined : replyShape(resolve(o.ownerReply ?? reply), list, ownerParsed ?? parsed);
   const itemOf = (id: string) => list.items.find(i => i.id === id)!;
   const optionOf = (c: GateChoice) => itemOf(c.id).options.find(o => o.key === c.chosen)!;
   const plan = parsed.choices.find(c => c.id === 'p1');

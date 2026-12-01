@@ -118,7 +118,22 @@ Not every workflow writes this line or a run directory today:
   helper writes its `gate.json` yet (`gstack-gate` renders and parses a gate
   list; it does not create one). Read each skill's own record instead:
   the review-log rows (`gstack-review-read`) for `/review` and the
-  `qa-report-*.md` file for `/qa`. For a `/gstack-ship` run from before the result
+  `qa-report-*.md` file for `/qa`. For `/canary` and `/land-and-deploy`, the
+  one line a controller can read is the one each prints as it finishes:
+  `SKILL_END: recorded outcome=<outcome> duration_s=<seconds>`, from
+  `gstack-skill-end`. Match the `SKILL_END:` prefix rather than the last line,
+  because an unattended run can print `ARTIFACTS_SYNC:` or
+  `UPGRADE_AVAILABLE:` lines just before it. The outcome is whatever the session passed in (the skill
+  asks for `success`, `error`, `abort` or `unknown`, and nothing checks it),
+  `duration_s` is `unknown` when the session lost its start time, and the
+  line has no `status=` or `run=`. No `SKILL_END` line means the session
+  stopped early or could not run `gstack-skill-end`. The one result a tool
+  writes is `/land-and-deploy`'s CI gate line, `VERDICT <verdict> <sha>` from
+  `gstack-ci-gate` (the verdict is `PASS`, `FAIL`, `PENDING`, `NO_CHECKS` or
+  `ERROR`). `/canary`'s report in `.gstack/canary-reports/<date>-canary.json`
+  is written by the session itself, so read it for detail (its `status` is
+  `HEALTHY`, `DEGRADED` or `BROKEN`, with the alerts behind it) rather than
+  as an independent check. For a `/gstack-ship` run from before the result
   line, read the receipt instead: when the run did not push (an unattended run
   must not), read the receipt file in the child's checkout with
   `gstack-ship-receipt read --body .gstack/tmp/ship-receipt.md --json`;
@@ -618,7 +633,14 @@ The example above is the full run. The first `next` also takes `--kind`:
    onto a `uc` item. Without that
    section the default stays, plus one `confirm_direction` auto item when a
    one-voice challenge keeps it. An earlier round's open challenge stays until
-   answered or marked fixed (`resolves`). `### Day one` and `### What it won't
+   answered or marked fixed (`resolves`). So does an earlier Critical or High
+   finding (or disagree) item nobody answered because `revise` ran while the
+   gate was pending: it comes back once, in its old shape, unless a Critical or
+   High finding repeats it or a row `resolves` it; answered items never return.
+   `GATE_WILL_REOPEN_REVIEW: yes` (with `recommend`'s output, no `RELAY:` line)
+   means relaying now reopens review: revise first, or relay a real product
+   fork with `gstack-owner-brief render --captain --allow-reopen`, which
+   otherwise refuses with `CAPTAIN_BRIEF_WILL_REOPEN`. `### Day one` and `### What it won't
    do yet` add `day_one` and `cut` approval items (a missing day-one page on a
    UI plan, each `assumed` row, each cut that drops a day-one row) and one
    `cuts` auto item for the rest. A first version (a `### Day one` section or

@@ -43,6 +43,9 @@ Red Team, the Step 11 reviewers) carries a literal sha you write in:
 `DIFF_BASE=<diff-base>`, the merge base on pass 1 and `RANGE_BASE` from pass 2 on.
 A reviewer never sees your shell's `RANGE_BASE`; a variable left in a prompt
 re-reads the whole branch. An outside backend receives the range `RANGE_BASE..HEAD`.
+A merge of `<base>` since `RANGE_BASE` would put everything it brought in that range, so the
+core read and every brief then use the merge base (the dispatcher prints `RANGE_BASE_MOVED:`);
+`--range-base` and the log row keep `RANGE_BASE`.
 Under `review_scope all` every pass reads the full diff. The gate scan (2.5) and
 the QA probes keep the whole candidate:
 they are tools, not reviewers. `NO FINDINGS` is the expected result for a clean range.
@@ -240,7 +243,7 @@ with each flag that holds (`--fixed-blocking`, `--fixed-below`, `--blocking-open
 `--touched-gate` for a fix to an item 2.5 path, `--critical-found` when this pass
 logged a CRITICAL, `--adversarial-ran` once Step 11's native pass ran, `--reviewed-numbers <fp>`,
 `--depth-floor <d>` when given), `--range-base $PASS_HEAD` and `--pass1-depth <pass 1's REVIEW_DEPTH>`;
-its `NEXT:` alone picks the next decision: `stop` 2, `full` 3, `done` 4, `platform` 4. `voices` 4: Step 11 runs before the stop.
+its `NEXT:` alone picks the next decision: `stop` 2, `full` 3, `done` 4, `platform` 4. `voices` 4: Step 11 runs before the stop or done.
 Any code change after round 1 gets a full round 2; a fix in the last round gets the read-only final review (`READ_ONLY:`);
 after it the PR ships with its open notes or the lane's Captain rules.
 Other scopes apply decisions 2–4 in order.

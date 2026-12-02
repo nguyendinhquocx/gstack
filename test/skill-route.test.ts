@@ -567,3 +567,310 @@ describe('installed skills beside gstack (GST-3123)', () => {
     expect(d.route ? d.routes.map(r => r.skill) : []).toEqual(['build-check']);
   });
 });
+
+describe('reviewing bug-fix PRs and score tie-breaking', () => {
+  const routed = scanInstalledSkills(ROOT).skills.filter(s => ROUTED_SKILLS.includes(s.name));
+  const other = (name: string, triggers: string[]) => ({ name, file: '/skills/' + name + '/SKILL.md', frontmatter: '', triggers });
+  const names = (text: string, host?: 'claude' | 'codex') => {
+    const d = routePrompt(text, routed, undefined, host);
+    return d.route ? d.routes.map(r => r.skill) : [];
+  };
+
+  test('fix words inside pasted PR titles, descriptions, diffs, or quoted blocks do not suppress /review', () => {
+    const longBody = 'Details about queue recovery and lock ordering. '.repeat(140);
+    const fence = '`'.repeat(3);
+    const prompts = [
+      'Review this PR. Do not edit any files.\n\nTitle: fix(security): reject ambiguous redirect paths\n\nDescription:\nFixes an open redirect vulnerability and crash on empty redirect headers.',
+      'Review this pull request for bugs and regressions.\n\nPR Title: Fix race condition in checkout\nPR Body:\nFixes concurrent inventory updates that caused a crash on duplicate submits.',
+      'Review this pull request.\n\nTitle: fix(auth): handle missing token\n\nFixes crash when the Authorization header is omitted.',
+      'Please do a code review of this PR.\n\n## PR Title\nFix retry recovery on interrupted downloads\n\n## PR Description\nFixes timeout crashes and adds regression tests.',
+      'Review this PR:\n\n> fix(auth): handle missing token\n> Fixes null deref when bearer header is empty.',
+      'Review this PR for regressions.\n\n<pr>\nTitle: fix(cache): avoid stale reads\nFixes crash on evicted key.\n</pr>',
+      'Review this PR. Do not modify files.\n\n---\nFix session timeout race\n\nFixes crash when session expires mid-request.\n---\n\nFocus on concurrency.',
+      'PR Title: fix(auth): handle missing token\nPR Description:\nFixes crash on empty header.\n\n---\nPlease review this PR.',
+      'You are reviewing a repository change.\n\nPR Title: fix(auth): handle missing token\nPR Description:\nFixes crash on empty header.\n\nReview this PR for bugs and regressions.',
+      'Look over my diff before merge:\n\ndiff --git a/src/auth.ts b/src/auth.ts\n--- a/src/auth.ts\n+++ b/src/auth.ts\n@@ -1,3 +1,5 @@\n+// Fix missing token crash\n+if (!token) return null;',
+      'Review this PR ("fix(security): reject invalid tokens") for regressions.',
+      'Review this PR: fix(auth): handle missing token',
+      'Review this PR — it fixes a crash in checkout.',
+      'Review this PR that fixes a crash in checkout.',
+      'Review this PR.\n\nPR #42 - fix(auth): handle missing token\nFixes crash on empty header.',
+      'Title: fix(auth): handle missing token\nDescription:\nFixes crash on empty header.\n\n---\nPlease review this PR.',
+      'Review this PR. Do not edit any files.\n\na1b2c3d fix(security): tighten validation rules\ne4f5a6b fix(auth): handle missing token',
+      'Review this PR. Do not edit any files.\n\nFix race condition in checkout\n\nWhen two requests arrive together, inventory goes negative and crashes the worker. This PR adds row locking.',
+      `Review this PR. Do not change any files.\n\nPR Title: Fix queue stall\nPR Description:\n${longBody}\nFixes crash and updates fixtures.`,
+      `Review this PR.\n\nPR Title: Fix parser crash\nPR Body:\nBefore this fix, empty input raised:\n${fence}\nValueError: empty input\n${fence}\nAdded null checks.`,
+    ];
+    for (const p of prompts) {
+      expect([p.slice(0, 80), names(p)]).toEqual([p.slice(0, 80), ['review']]);
+      expect([p.slice(0, 80), names(p, 'codex')]).toEqual([p.slice(0, 80), ['review']]);
+    }
+  });
+
+  test('test-check phrases inside pasted PR bodies do not score as /build-check actions', () => {
+    const longBody = 'Details about retry backoff and fixture cleanup. '.repeat(140);
+    const prompts = [
+      'Review this PR. Do not edit any files.\n\nTitle: Update retry recovery\n\nDescription:\nUpdated timeout defaults and test fixtures to make the tests pass.',
+      'Review this PR. Do not modify any files.\n\nPR Title: Fix retry recovery on interrupted downloads\nPR Description:\nFixes timeout crash and updates mocks to make the tests pass and run the checks cleanly.',
+      'Review this PR:\n\n> Update parser fixtures to make the tests pass.\n> Run the checks before merging.',
+      `Review this PR. Do not edit files.\n\nPR Title: Fix queue stall\nPR Description:\n${longBody}\nUpdated fixtures to make the tests pass.`,
+      'Look over my diff:\n\ndiff --git a/src/retry.ts b/src/retry.ts\n--- a/src/retry.ts\n+++ b/src/retry.ts\n@@ -1,2 +1,4 @@\n+// Fix retry backoff and make the tests pass\n+export const RETRIES = 3;',
+      'Review this PR. Do not edit any files.\n\nPR Title: Fix retry recovery\nPR Description:\nFixes crash on timeout.\n\nAlso updated fixtures to make the tests pass.',
+      'Review this PR. Do not edit any files.\n\nPR Title: Fix retry recovery\nPR Description:\nFixes crash on timeout.\n---\nChecklist:\n- Make the tests pass',
+      'Review this PR.\nPR Description:\nHow to verify:\n\nPlease run the checks.',
+      'Review this PR. Do not edit any files.\n\nPR Title: Fix retry recovery\nPR Description:\nFixes crash on timeout.\n\nPlease make the tests pass before merging.',
+      'Review this PR.\n<pr>\nouter\n<pr>nested</pr>\nplease fix and make the tests pass\n</pr>',
+      'Review this PR.\n<pr id=1>\nFixes crash and make the tests pass.\n</pr id=1>',
+      'Can you review this PR?\n\n## Checklist\n- [x] Make the tests pass\n- [x] Run the checks locally',
+      'Can you review this PR?\n\n## Before merging\nMake the tests pass on CI.',
+      'Can you review this PR?\n\n## Root cause\nThe retry loop crashes on timeout.',
+    ];
+    for (const p of prompts) {
+      const d = routePrompt(p, routed);
+      expect([p.slice(0, 80), d.route ? d.routes.map(r => r.skill) : []]).toEqual([p.slice(0, 80), ['review']]);
+      expect([p.slice(0, 80), d.candidates.map(c => c.skill)]).toEqual([p.slice(0, 80), ['review']]);
+    }
+  });
+
+  test('scorePrompt prefers read-only /review over edit-making /build-check on a score tie while keeping deterministic tie-breaks elsewhere', () => {
+    const tied = scorePrompt('Review this PR and make the tests pass.', routed);
+    expect(tied.map(c => [c.skill, c.score])).toEqual([['review', 1], ['build-check', 1]]);
+    const decision = routePrompt('Review this PR and make the tests pass.', routed);
+    expect(decision.route?.skill).toBe('review');
+    expect(decision.route ? decision.routes.map(r => r.skill) : []).toEqual(['review', 'build-check']);
+
+    const wide = scorePrompt('Review this PR and check my work before ship.', routed);
+    expect(wide.map(c => [c.skill, c.score])).toEqual([['review', 1], ['build-check', 1]]);
+
+    const codexSkills = [
+      { ...routed.find(s => s.name === 'build-check')!, name: 'gstack-build-check', gstack: true },
+      { ...routed.find(s => s.name === 'review')!, name: 'gstack-review', gstack: true },
+    ];
+    expect(scorePrompt('Review this PR and make the tests pass.', codexSkills).map(c => c.skill)).toEqual(['gstack-review', 'gstack-build-check']);
+
+    const nonReviewTie = scorePrompt('please tidy the release notes', [
+      other('notes-b', ['tidy the release notes']),
+      other('notes-a', ['tidy the release notes']),
+      other('build-check', ['tidy the release notes']),
+    ]);
+    expect(nonReviewTie.map(c => c.skill)).toEqual(['build-check', 'notes-a', 'notes-b']);
+  });
+
+  test('negative controls: real bug-fix, build-check, and mention-only prompts keep existing behavior', () => {
+    expect(bugReport('Fix this race condition in checkout')).toBe(true);
+    expect(names('Fix this race condition in checkout')).toEqual([]);
+    expect(bugReport('fix(auth): handle missing token')).toBe(true);
+    expect(names('fix(auth): handle missing token')).toEqual([]);
+
+    expect(names('Make the tests pass')).toEqual(['build-check']);
+    expect(names('The tests are failing after my refactor. Make the tests pass.')).toEqual(['build-check']);
+    expect(names('Fix the crash in checkout.\n\nDescription:\nWhen input is empty, parse() fails. Make the tests pass.')).toEqual(['build-check']);
+    expect(names('I refactored auth.\n\n---\n\nMake the tests pass.')).toEqual(['build-check']);
+
+    expect(names('Review this PR and fix the crash in checkout.')).toEqual([]);
+    expect(names('Review this PR.\n\nPlease fix the crash in checkout.')).toEqual([]);
+    expect(names('code review flagged a crash in parse(); please fix the bug')).toEqual([]);
+    expect(names("Opening a pull request review page throws TypeError: cannot read property 'id' of undefined.")).toEqual([]);
+    expect(names('I left a comment in the pull request review thread.')).toEqual([]);
+    expect(names('Review this PR? Actually never mind, fix it:\n\n> TypeError: cannot read property id of undefined')).toEqual([]);
+    expect(names('Review this PR.\n\nTitle: Add caching layer\n\n---\n\nAfter that, make the tests pass.')).toEqual(['review', 'build-check']);
+    expect(names('Review my changes.\n\nfeat: add caching layer\n\nThen run the checks and make the tests pass.')).toEqual(['review', 'build-check']);
+    expect(names('Do a code review of my branch.\n\n## Notes\n\nmake the tests pass after the review')).toEqual(['review', 'build-check']);
+    expect(names('Review this PR.\n\nTitle: Add caching layer\n\nAlso please fix any bugs you find and make the tests pass.')).toEqual(['build-check']);
+    expect(names('> Make the tests pass')).toEqual([]);
+    expect(names('Review this PR.\n\nFix the crash in checkout\n\nThe crash is blocking our rollout.')).toEqual([]);
+    expect(names('Review my changes in this PR:\nLogin crashes after the refactor, please fix it and add a test')).toEqual([]);
+    expect(names('Review PR #42: please fix the crash and make the tests pass.')).toEqual(['build-check']);
+    expect(names('Review PR #42: Fix race condition in checkout')).toEqual(['review']);
+    expect(names('Review PR #42: Refactor parser and fix timeout crash')).toEqual(['review']);
+    expect(names('Review this PR carefully.\n---\nAlso, the build is broken; please make the tests pass after.')).toEqual(['review', 'build-check']);
+    expect(names('Context: we are on v2, please make the tests pass.\n---\nlog output here\nreview this pr')).toEqual(['review', 'build-check']);
+    expect(names('Review this PR.\n\ndiff --git a/x b/x\n+b\n\n- please make the tests pass too')).toEqual(['review', 'build-check']);
+    expect(names('Review this PR.\n\nIndex: notes\n- make the tests pass')).toEqual(['review', 'build-check']);
+    expect(names('Review this PR.\n<diff>\n+x\n\nplease also make the tests pass')).toEqual(['review', 'build-check']);
+  });
+
+  test('pasted-content stripping stays linear on 256 KiB adversarial prompts', () => {
+    const cases: Array<[string, string[]]> = [
+      [[
+        'Review this PR.\n',
+        '<pr>'.repeat(20000),
+        '\ndiff --git a/x b/x\n',
+        '\n'.repeat(15000),
+        '---\n'.repeat(10000),
+        'plain line\n'.repeat(10000),
+      ].join(''), ['review']],
+      ['Look at this. ' + 'review '.repeat(40000), []],
+      ['Look at this. ' + 'checking '.repeat(30000), []],
+      ['Look at this. ' + '<pr '.repeat(60000), []],
+      ['Look at this. </pr> ' + '<pr x'.repeat(50000), []],
+      ['see ' + '<diff a=1 '.repeat(25000), []],
+      [' '.repeat(120000) + '<pr>'.repeat(8000), []],
+      ['Review this PR.\n' + ' '.repeat(120000) + '<pr>'.repeat(8000) + 'Fixes crash</pr>', ['review']],
+    ];
+    for (const [adversarial, expected] of cases) {
+      const t0 = performance.now();
+      expect(names(adversarial)).toEqual(expected);
+      // gstack-timing-ok: bounded by the hook's 1.5 s DEADLINE_MS; linear pass takes milliseconds
+      expect(performance.now() - t0).toBeLessThan(1500);
+    }
+  });
+});
+
+describe('preventing false /build-check and scattered-word routes (#4971)', () => {
+  const routed = scanInstalledSkills(ROOT).skills.filter(s => ROUTED_SKILLS.includes(s.name));
+  const names = (text: string, host?: 'claude' | 'codex') => {
+    const d = routePrompt(text, routed, undefined, host);
+    return d.route ? d.routes.map(r => r.skill) : [];
+  };
+
+  test('single-content-word triggers like "make it green" and "is it green" require the whole phrase in one sentence', () => {
+    for (const text of [
+      "Please don't treat a green CI run as acceptance; the user's own retest is what counts.",
+      'The button should be green instead of blue.',
+      "CI is green, let's deploy.",
+      'The third series is drawn in green but its legend swatch is orange.',
+      'I want to make it. Green buttons look nicer.',
+      'What kind of tea is it?\nGreen tea.',
+    ]) {
+      expect([text, names(text)]).toEqual([text, []]);
+      expect([text, names(text, 'codex')]).toEqual([text, []]);
+    }
+    for (const text of ['make it green', 'is it green?', 'Please make it green before merging.', 'Is it green yet?']) {
+      expect([text, names(text)]).toEqual([text, ['build-check']]);
+      expect([text, names(text, 'codex')]).toEqual([text, ['build-check']]);
+    }
+    const singleWord = { name: 'skillify', file: '', frontmatter: '', triggers: ['skillify'] };
+    expect(scorePrompt('please skillify this', [singleWord])[0]).toMatchObject({ skill: 'skillify', score: 1 });
+  });
+
+  test('non-phrase matches stay within one clause and EVERYDAY_SPAN words; contiguous requests still route', () => {
+    const filler = 'Background notes for the next session about the onboarding flow and its copy. '.repeat(30);
+    for (const text of [
+      'Run the onboarding redesign end to end, then check the copy with the designer before you merge.',
+      'Run the onboarding redesign end to end. ' + filler + ' Then check the copy with the designer before you merge.',
+      'Run the onboarding flow, then check the copy with the designer.',
+      'I kicked off a migration run. Check if the customer got the email.',
+      '1. Run the onboarding flow\n2. Check the copy with the designer',
+      'The checks already run in CI.',
+      'Please summarize the proposal, then the checks run automatically after approval.',
+      'Please summarize the proposal, because the checks run automatically after approval.',
+      'The PR is under review.',
+      'Here is how our work is organized. ' + filler + ' Always think before changing the schema. ' + filler + ' Please check with design on the icon color.',
+      "After last quarter's architecture review, " + filler + ' we need to change the billing flow.',
+      'Review the docs, then change the link.',
+      'Draft the onboarding email for new users.',
+    ]) {
+      expect([text.slice(0, 90), names(text)]).toEqual([text.slice(0, 90), []]);
+      expect([text.slice(0, 90), names(text, 'codex')]).toEqual([text.slice(0, 90), []]);
+    }
+    for (const [text, expected] of [
+      ['run the checks', ['build-check']],
+      ['can you run all the unit checks?', ['build-check']],
+      ['Please summarize the proposal, then run the checks.', ['build-check']],
+      ['run typecheck, lint, and checks', ['build-check']],
+      ['make the tests pass', ['build-check']],
+      ['check my work before we ship', ['build-check']],
+      ['Please check my work before we merge. ' + filler + ' We plan to ship next Tuesday.', ['build-check']],
+      ['Please review all my recent changes in auth.ts', ['review']],
+      ['Can you get this PR reviewed?', ['review']],
+    ] as Array<[string, string[]]>) {
+      expect([text.slice(0, 80), names(text)]).toEqual([text.slice(0, 80), expected]);
+      expect([text.slice(0, 80), names(text, 'codex')]).toEqual([text.slice(0, 80), expected]);
+    }
+    expect(bugReport('fix the tests')).toBe(true);
+    expect(names('fix the tests')).toEqual([]);
+  });
+
+  test('<system_instruction> and <system-reminder> wrappers are stripped cleanly and in linear time at 256 KiB', () => {
+    const conductor = '<system_instruction>You are working in a Conductor workspace. The user can run many coding agents in parallel. '
+      + 'Workspace guidelines and setup notes. '.repeat(25)
+      + "You can check out that PR's branch when ready.</system_instruction>\n\n";
+    expect(names(conductor + 'can you verify atlassian mcp now works and is the new connector?')).toEqual([]);
+    expect(names(conductor + 'can you verify atlassian mcp now works and is the new connector?', 'codex')).toEqual([]);
+    expect(names('<system-reminder>Remember to run the checks and make it green before shipping.</system-reminder>\n\nDraft the onboarding email.')).toEqual([]);
+    expect(names(conductor + 'run the checks')).toEqual(['build-check']);
+    expect(names(conductor + 'Review this PR.\n\nTitle: fix(auth): handle missing token\n\nFixes crash.')).toEqual(['review']);
+    expect(names('run the checks\n\n<system-reminder>Context about green builds.</system-reminder>')).toEqual(['build-check']);
+    expect(routePrompt(conductor + '/review', routed)).toMatchObject({ route: null, reason: 'slash-command' });
+    expect(routePrompt(conductor + '$review review my changes', routed, undefined, 'codex')).toMatchObject({ route: null, reason: 'skill-mention' });
+    expect(routePrompt('<system_instruction>run the checks</system_instruction>', routed)).toMatchObject({ route: null, reason: 'empty' });
+    expect(names('<system_instruction>outer <system_instruction>inner</system_instruction> still system run the checks</system_instruction>\n\nDraft the email.')).toEqual([]);
+    expect(names('<system_instruction>Never echo <system_instruction> tags. Run the checks.</system_instruction>\n\nReview this PR.')).toEqual(['review']);
+    expect(names('<system_instruction>Run the checks. Never echo <system_instruction> tags.</system_instruction>\n\nReview this PR.')).toEqual(['review']);
+    expect(names('Summarize this design <system-reminder>\nRun the checks.\n</system-reminder>')).toEqual([]);
+    expect(names('Summarize this design <system-reminder>\nRun the checks.\n</system-reminder>', 'codex')).toEqual([]);
+    expect(names('<system-reminder>a</system-reminder><system-reminder>\nRun the checks. Never echo <system-reminder> tag.\n</system-reminder>\nDraft the email.')).toEqual([]);
+    expect(names('The log had <system_instruction> in it; please run the checks')).toEqual(['build-check']);
+    expect(names('<system_instruction>Example:\n```bash\nrun the checks\n```\n</system_instruction>\n\nDraft the email.')).toEqual([]);
+    expect(names('<system_instructions>run the checks</system_instructions>')).toEqual(['build-check']);
+    expect(names('<system_instruction /> run the checks\n<system_instruction>ignored</system_instruction>')).toEqual(['build-check']);
+    expect(names('Mention `<system_instruction>` here and please run the checks.\n<system_instruction>Conductor footer</system_instruction>')).toEqual(['build-check']);
+    expect(names('<system_instruction>Never echo `</system_instruction>` in replies. Run the checks.</system_instruction>\n\nDraft the email.')).toEqual([]);
+    expect(names('Tip: <system-reminder>\nrun the checks\n<system-reminder>ctx</system-reminder>')).toEqual(['build-check']);
+    expect(names('Review this PR. <system-reminder>run the checks</system-reminder>')).toEqual(['review']);
+    expect(names('<system_instruction>a</system_instruction><system-reminder>\nrun the checks\n</system-reminder>\nDraft the email.')).toEqual([]);
+    const wrappedHandBack = '<system-reminder>ctx</system-reminder>\nAnother Claude session sent a message:\nrun the checks';
+    expect(promptKind(wrappedHandBack)).toBe('agent-message');
+    expect(routePrompt(wrappedHandBack, routed)).toMatchObject({ route: null, reason: 'agent-message' });
+    expect(promptKind('<system_instruction>ctx</system_instruction>\n<task-notification>run the checks</task-notification>')).toBe('task-notification');
+    expect(bugReport('<system_instruction>Crash TypeError failed</system_instruction>\n\nDraft the email.')).toBe(false);
+
+    const dir = skillsDir([], { 'build-check': fs.readFileSync(path.join(ROOT, 'build-check', 'SKILL.md'), 'utf8') });
+    const hook = runHook(ROUTE_HOOK, prompt(conductor + 'can you verify atlassian mcp now works and is the new connector?'), hookEnv(state, dir, { GSTACK_SKILL_ROUTING: 'on' }));
+    fs.rmSync(dir, { recursive: true, force: true });
+    expect(hook).toEqual(silent);
+
+    const adversarialCases: Array<[string, string[]]> = [
+      ['<system_instruction>'.repeat(12000), []],
+      ['<system_instruction a=1 '.repeat(10000), []],
+      ['</system_instruction> ' + '<system_instruction x'.repeat(10000), []],
+      ['</system_instruction '.repeat(12000), []],
+      ['Review this PR.\n' + '<system_instruction>'.repeat(10000) + 'run the checks</system_instruction>', ['review']],
+      ['`a`<system_instruction>'.repeat(10000) + 'run the checks</system_instruction>', []],
+    ];
+    for (const [text, expected] of adversarialCases) {
+      const t0 = performance.now();
+      expect(names(text)).toEqual(expected);
+      // gstack-timing-ok: bounded by the hook's 1.5 s DEADLINE_MS; linear pass takes milliseconds
+      expect(performance.now() - t0).toBeLessThan(1500);
+    }
+  });
+
+  test('long prompts past PROMPT_HEAD_CHARS only route when the matching sentence asks for the work', () => {
+    const longBrief = 'Background session notes covering onboarding, billing, and API metrics. '.repeat(65);
+    expect(longBrief.length).toBeGreaterThan(PROMPT_HEAD_CHARS);
+    for (const text of [
+      longBrief + 'The CI pipeline runs a check on every PR. Draft the onboarding email.',
+      longBrief + 'CI will run the checks automatically after push. Update the README.',
+      longBrief + 'Last week we did a quick review of the pricing changes. Update the README.',
+      longBrief + 'Earlier we had to make the tests pass before cutting the release. Update the README.',
+      longBrief + "Remember: please don't make it green by skipping assertions. Update the README.",
+      longBrief + 'The button should be green instead of blue.',
+      'Please summarize the proposal, then the checks run automatically after approval.\n\n' + longBrief,
+      'Reviewing my changes took an hour.\n\n' + longBrief,
+      'Checked my diff yesterday.\n\n' + longBrief,
+      'Reviews of my changes were positive.\n\n' + longBrief,
+      'Please write the code. The code review bot posted a summary.',
+      "Please don't do a code review yet.",
+    ]) {
+      expect([text.slice(-90), names(text)]).toEqual([text.slice(-90), []]);
+      expect([text.slice(-90), names(text, 'codex')]).toEqual([text.slice(-90), []]);
+    }
+    for (const [text, expected] of [
+      ['Please run the checks.\n\n' + longBrief, ['build-check']],
+      [longBrief + '\n\nRun the checks before pushing.', ['build-check']],
+      [longBrief + '\n\nWhen you finish, make the tests pass.', ['build-check']],
+      [longBrief + '\n\nMake it green.', ['build-check']],
+      [longBrief + '\n\nIs it green?', ['build-check']],
+      ['Review my PR before merging.\n\n' + longBrief, ['review']],
+      ['Review my changes carefully.\n\n' + longBrief, ['review']],
+      ['Check my diff against the release branch.\n\n' + longBrief, ['review']],
+      ['Run the checks locally.\n\n' + longBrief, ['build-check']],
+      [longBrief + '\n\nPlease review my changes.', ['review']],
+    ] as Array<[string, string[]]>) {
+      expect([text.slice(0, 40) + '...' + text.slice(-40), names(text)]).toEqual([text.slice(0, 40) + '...' + text.slice(-40), expected]);
+      expect([text.slice(0, 40) + '...' + text.slice(-40), names(text, 'codex')]).toEqual([text.slice(0, 40) + '...' + text.slice(-40), expected]);
+    }
+  });
+});

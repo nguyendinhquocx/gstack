@@ -419,8 +419,8 @@ describe('Cross-skill path consistency', () => {
   });
 
   test('every review-bot history write goes through the one writer (project and global rows: test/review-bots.test.ts)', () => {
-    // ship's bot handling moved into sections/greptile.md (T9 carve).
-    for (const content of [fs.readFileSync(path.join(ROOT, 'review', 'SKILL.md'), 'utf-8'), readShipUnion()]) {
+    // ship's bot handling moved into sections/greptile.md (T9 carve) and review's into sections/full-workflow.md.
+    for (const content of [readSkillUnion('review'), readShipUnion()]) {
       expect(content).toContain('History File Writes');
       expect(content).not.toContain('greptile-history (type:');
     }
@@ -671,22 +671,25 @@ describe('v0.4.1 preamble features', () => {
 
   const skillsWithPreamble = [...tier1Skills, ...tier2PlusSkills];
 
+  test('references/preamble-full.md contains full AskUserQuestion Pros/Cons format', () => {
+    const content = fs.readFileSync(path.join(ROOT, 'references', 'preamble-full.md'), 'utf-8');
+    expect(content).toContain('AskUserQuestion');
+    expect(content).toContain('Pros / cons:');
+    expect(content).toContain('Recommendation: <choice>');
+    expect(content).toContain('Net:');
+    expect(content).toContain('ELI10');
+    expect(content).toContain('Stakes if we pick wrong:');
+    expect(content).toMatch(/✅/);
+    expect(content).toMatch(/❌/);
+  });
+
   for (const skill of tier2PlusSkills) {
-    test(`${skill} contains AskUserQuestion Pros/Cons format`, () => {
+    test(`${skill} carries hot-path AskUserQuestion contract pointer`, () => {
       const content = readSkillStartup(path.join(ROOT, skill));
-      // v1.7.0.0 Pros/Cons format tokens. The preamble resolver
-      // (generate-ask-user-format.ts) injects all of these into every
-      // tier-2+ skill. Drop any of them and the test catches it on the
-      // next `bun test` run.
       expect(content).toContain('AskUserQuestion');
-      expect(content).toContain('Pros / cons:');
-      expect(content).toContain('Recommendation: <choice>');
-      expect(content).toContain('Net:');
       expect(content).toContain('ELI10');
-      expect(content).toContain('Stakes if we pick wrong:');
-      // Concrete format markers must be documented in the resolver text
-      expect(content).toMatch(/✅/);
-      expect(content).toMatch(/❌/);
+      expect(content).toContain('Recommendation');
+      expect(content).toContain('references/preamble-full.md');
     });
   }
 
@@ -924,7 +927,7 @@ describe('Enum & Value Completeness in review checklist', () => {
     expect(checklist).toContain('AUTO-FIX');
     expect(checklist).toContain('ASK');
 
-    const reviewSkill = fs.readFileSync(path.join(ROOT, 'review/SKILL.md'), 'utf-8');
+    const reviewSkill = readSkillUnion('review');
     const shipSkill = readShipUnion();
     expect(reviewSkill).toContain('AUTO-FIX');
     expect(reviewSkill).toContain('[AUTO-FIXED]');
@@ -948,22 +951,23 @@ describe('Completeness Principle in generated SKILL.md files', () => {
     'document-release/SKILL.md',
   ];
 
-  for (const skill of skillsWithPreamble) {
-    test(`${skill} contains Completeness Principle section`, () => {
-      const content = readSkillStartup(path.join(ROOT, skill));
-      expect(content).toContain('Completeness Principle');
-      expect(content).toContain('Boil the Ocean');
-    });
-  }
-
-  test('Completeness Principle keeps compact scoring guidance in tier 2+ skills', () => {
-    // Use a regular tier 2+ PREAMBLE consumer.
-    const content = readSkillStartup(path.join(ROOT, 'review', 'SKILL.md'));
+  test('opt-in references/preamble-full.md preserves Completeness Principle and compact scoring guidance', () => {
+    const content = fs.readFileSync(path.join(ROOT, 'references', 'preamble-full.md'), 'utf-8');
+    expect(content).toContain('Completeness Principle');
+    expect(content).toContain('Boil the Ocean');
     expect(content).toContain('Completeness: X/10');
     expect(content).toContain('10 = all edge cases');
     expect(content).toContain('Note: options differ in kind, not coverage');
     expect(content).toContain('Do not fabricate scores');
   });
+
+  for (const skill of skillsWithPreamble) {
+    test(`${skill} keeps hot-path preamble lean (Completeness Principle lives in opt-in references/preamble-full.md)`, () => {
+      const content = readSkillStartup(path.join(ROOT, skill));
+      expect(content).not.toContain('Boil the Ocean');
+      expect(content).toContain('references/preamble-full.md');
+    });
+  }
 });
 
 // --- Part 7: Planted-bug fixture validation (A4) ---
@@ -1018,7 +1022,7 @@ describe('Planted-bug fixture validation', () => {
 // --- CEO review mode validation ---
 
 describe('CEO review mode validation', () => {
-  const content = fs.readFileSync(path.join(ROOT, 'plan-ceo-review', 'SKILL.md'), 'utf-8');
+  const content = readSkillUnion('plan-ceo-review');
 
   test('has all four CEO review modes defined', () => {
     const modes = ['SCOPE EXPANSION', 'SELECTIVE EXPANSION', 'HOLD SCOPE', 'SCOPE REDUCTION'];
@@ -1247,14 +1251,14 @@ describe('Phase 8e.5 regression test generation', () => {
   });
 
   test('regression test includes full attribution comment format', () => {
-    const content = fs.readFileSync(path.join(ROOT, 'qa', 'SKILL.md'), 'utf-8');
+    const content = readSkillUnion('qa');
     expect(content).toContain('// Regression: ISSUE-NNN');
     expect(content).toContain('// Found by /qa on');
     expect(content).toContain('// Report: .gstack/qa-reports/');
   });
 
   test('regression test uses auto-incrementing names', () => {
-    const content = fs.readFileSync(path.join(ROOT, 'qa', 'SKILL.md'), 'utf-8');
+    const content = readSkillUnion('qa');
     expect(content).toContain('auto-incrementing');
     expect(content).toContain('max number + 1');
   });
@@ -1717,7 +1721,7 @@ describe('Codex skill', () => {
   });
 
   test('/review persists a review-log entry for ship readiness', () => {
-    const content = fs.readFileSync(path.join(ROOT, 'review', 'SKILL.md'), 'utf-8');
+    const content = readSkillUnion('review');
     expect(content).toContain('"skill":"review"');
     expect(content).toContain('"issues_found":N');
     expect(content).toContain('Persist Eng Review result');
@@ -1970,9 +1974,8 @@ describe('Repo mode preamble validation', () => {
     expect(script).toContain('gstack-repo-mode');
   });
 
-  test('tier 3+ skills contain See Something Say Something section', () => {
-    // Root SKILL.md is tier 1 (no Repo Mode). Check a tier 3 skill instead.
-    const content = fs.readFileSync(path.join(ROOT, 'plan-ceo-review', 'SKILL.md'), 'utf-8');
+  test('opt-in references/preamble-full.md contains See Something Say Something repo mode section', () => {
+    const content = fs.readFileSync(path.join(ROOT, 'references', 'preamble-full.md'), 'utf-8');
     expect(content).toContain('See Something, Say Something');
     expect(content).toContain('REPO_MODE');
     expect(content).toContain('solo');
@@ -2213,7 +2216,8 @@ describe('ios tier demotion (Phase 5)', () => {
       const content = readSkillStartup(path.join(ROOT, skill, 'SKILL.md'));
       expect(content).not.toContain('## Repo Ownership');
       expect(content).not.toContain('## Search Before Building');
-      expect(content).toContain('## AskUserQuestion Format');
+      expect(content).toContain('AskUserQuestion');
+      expect(content).toContain('references/preamble-full.md');
     });
   }
 });

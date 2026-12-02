@@ -76,7 +76,7 @@ describe('gstack-harness register and unregister (skill folders)', () => {
     fs.writeFileSync(path.join(skills, 'mine', 'SKILL.md'), '---\nname: mine\ndescription: my own\n---\nmine\n');
     const r = register(opts(d, 'openclaw', { mode: 'router', env: { OPENCLAW_STATE_DIR: path.join(d, 'oc') } }));
     expect(r.mode).toBe('router');
-    expect(r.skills).toBeGreaterThan(20);
+    expect(r.skills).toBe(12);
     expect(fs.readdirSync(skills).sort()).toEqual(['gstack', 'mine']);
     const router = fs.readFileSync(path.join(skills, 'gstack', 'SKILL.md'), 'utf8');
     expect(router).toContain('description: ' + ROUTER_DESCRIPTION);
@@ -151,6 +151,35 @@ describe('gstack-harness register and unregister (skill folders)', () => {
     const names = sourceSkills(TARGETS.dots, ROOT, d, { GSTACK_STATE_ROOT: path.join(d, 'state') }).map(s => s.name);
     expect(names).toContain('review');
     for (const off of ['ship', 'retro', 'qa']) expect(names).not.toContain(off);
+  }, 60_000);
+
+  test('sourceSkills() defaults to Core-10 + gstack-upgrade, honors GSTACK_SKILL_PACKS/skill_includes, and falls back on invalid config', () => {
+    const d = tmp();
+    const state = path.join(d, 'state');
+    fs.mkdirSync(state, { recursive: true });
+    const coreNames = sourceSkills(TARGETS.dots, ROOT, d, { GSTACK_STATE_ROOT: state }).map(s => s.name);
+    expect(coreNames).toHaveLength(11);
+    expect(coreNames).toContain('gstack-upgrade');
+    const fullNames = sourceSkills(TARGETS.dots, ROOT, d, { GSTACK_STATE_ROOT: state, GSTACK_SKILL_PACKS: 'full' }).map(s => s.name);
+    expect(fullNames.length).toBeGreaterThan(50);
+    fs.writeFileSync(path.join(state, 'config.yaml'), 'skill_packs: core\nskill_includes: browse\n');
+    const incNames = sourceSkills(TARGETS.dots, ROOT, d, { GSTACK_STATE_ROOT: state }).map(s => s.name);
+    expect(incNames).toContain('office-hours');
+    expect(incNames).toContain('gstack-upgrade');
+    expect(incNames).toContain('browse');
+    expect(incNames).not.toContain('retro');
+    fs.writeFileSync(path.join(state, 'config.yaml'), 'skill_packs: nonexistent-pack\n');
+    const fallbackNames = sourceSkills(TARGETS.dots, ROOT, d, { GSTACK_STATE_ROOT: state }).map(s => s.name);
+    expect(fallbackNames).toHaveLength(11);
+    expect(fallbackNames).toContain('gstack-upgrade');
+
+    // OpenClaw --skills all must retain the root gstack router under both Core-10 and --pack full
+    const ocAllCore = register(opts(d, 'openclaw', { mode: 'all', skillsDir: path.join(d, 'oc-all-core'), env: { GSTACK_STATE_ROOT: state, GSTACK_SKILL_PACKS: 'core' } }));
+    expect(ocAllCore.skills).toBe(12);
+    expect(fs.existsSync(path.join(d, 'oc-all-core', 'gstack', 'SKILL.md'))).toBe(true);
+    const ocAllFull = register(opts(d, 'openclaw', { mode: 'all', skillsDir: path.join(d, 'oc-all-full'), env: { GSTACK_STATE_ROOT: state, GSTACK_SKILL_PACKS: 'full' } }));
+    expect(ocAllFull.skills).toBeGreaterThan(50);
+    expect(fs.existsSync(path.join(d, 'oc-all-full', 'gstack', 'SKILL.md'))).toBe(true);
   }, 60_000);
 
   test('Claude-render targets (dots, generic) never register a retired skill; /autoplan still carries its methodology', () => {
@@ -427,7 +456,7 @@ describe('GST-110: OpenClaw serves every registered skill file whole', () => {
       const mds = registered(skills);
       expect(mds.length, mode).toBe(mode === 'all' ? r.skills : 1 + HYBRID_SKILLS.length);
       const entries = mds.filter(md => fs.readFileSync(md, 'utf8').includes(' in full now (every page'));
-      if (mode === 'hybrid') expect(entries.map(md => path.basename(path.dirname(md)))).toContain('gstack-review');
+      if (mode === 'hybrid') expect(entries.map(md => path.basename(path.dirname(md)))).toContain('gstack-ship');
       expect(entries.length, mode).toBeGreaterThan(0);
       for (const md of mds) expect(fs.statSync(md).size, md).toBeLessThanOrEqual(OPENCLAW_INSTRUCTION_MAX);
       const ledger = readLedger(r.ledger)!.files.map(x => x.path);
@@ -457,10 +486,10 @@ describe('GST-110: OpenClaw serves every registered skill file whole', () => {
     const d = tmp();
     const env = { OPENCLAW_STATE_DIR: path.join(d, 'oc') };
     const old = register(opts(d, 'openclaw', { env, target: { ...TARGETS.openclaw, instructionMax: undefined } }));
-    expect(fs.statSync(path.join(old.dest, 'gstack-review', 'SKILL.md')).size).toBeGreaterThan(OPENCLAW_INSTRUCTION_MAX);
+    expect(fs.statSync(path.join(old.dest, 'gstack-ship', 'SKILL.md')).size).toBeGreaterThan(OPENCLAW_INSTRUCTION_MAX);
     const r = register(opts(d, 'openclaw', { env }));
     expect([r.id, r.status, r.kept]).toEqual([old.id, 'updated', []]);
-    expect(files(path.join(r.dest, 'gstack-review'))).toEqual(['SKILL.md']);
+    expect(files(path.join(r.dest, 'gstack-ship'))).toEqual(['SKILL.md']);
     for (const md of registered(r.dest)) expect(fs.statSync(md).size, md).toBeLessThanOrEqual(OPENCLAW_INSTRUCTION_MAX);
   }, 120_000);
 
@@ -692,6 +721,20 @@ describe.skipIf(process.platform === 'win32')('setup and uninstall with harnesse
     expect(auto.stdout.trim().split('\n').at(-1)).toBe('gstack ready (claude)');
     expect(tree(path.join(f.home, '.claude'))).toEqual(before);
   }, 180_000);
+
+  test('explicit --pack / --include on --host hermes overrides ambient GSTACK_SKILL_PACKS/GSTACK_SKILL_INCLUDES', () => {
+    const f = makeFixture();
+    const src = makeSource(f, path.join(f.dir, 'gstack'));
+    const r = runSetup(f, path.join(src, 'setup'), ['--host', 'hermes', '--pack', 'design', '--include', ''], {
+      env: { GSTACK_SKILL_PACKS: 'ios', GSTACK_SKILL_INCLUDES: 'retro' },
+    });
+    expect(r.status, r.stdout + r.stderr).toBe(0);
+    const dest = path.join(f.home, '.hermes', 'skills', 'gstack');
+    expect(fs.existsSync(path.join(dest, 'gstack', 'SKILL.md'))).toBe(true);
+    expect(fs.existsSync(path.join(dest, 'gstack-design-review', 'SKILL.md'))).toBe(true);
+    expect(fs.existsSync(path.join(dest, 'gstack-ios-qa', 'SKILL.md'))).toBe(false);
+    expect(fs.existsSync(path.join(dest, 'gstack-retro', 'SKILL.md'))).toBe(false);
+  }, 120_000);
 });
 
 describe('GSTA-135: upgrades from ledgers and blocks gstack did not write this way', () => {

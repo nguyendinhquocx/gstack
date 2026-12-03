@@ -252,14 +252,14 @@ describe('rendered templates carry the contract', () => {
   test('autoplan: CEO and Eng phase files run the check; the Pre-Gate names incomplete for unattended misses', () => {
     expect(read('autoplan/sections/ceo-phase.md')).toContain('gstack-plan-reality check --phase ceo');
     expect(read('autoplan/sections/eng-phase.md')).toContain('gstack-plan-reality check --phase eng');
-    const skeleton = read('autoplan/SKILL.md');
+    const skeleton = read('autoplan/sections/gate-and-completion.md');
     const pregate = skeleton.slice(skeleton.indexOf('## Pre-Gate Verification'), skeleton.indexOf('## Phase 4: Final Approval Gate'));
     expect(pregate).toContain('`REALITY:` lines');
     expect(pregate).toContain('verdict=complete');
     expect(pregate).toContain('`incomplete`');
   });
   test('the two result codes have troubleshooting anchors', () => {
-    const doc = read('docs/troubleshooting.md');
+    const doc = read('crew/docs/troubleshooting.md');
     for (const code of ['REALITY_ROW_MISSING', 'REALITY_RECEIPT_MISSING'] as const) {
       expect(doc).toContain(`<a id="${RESULT_CODES[code].anchor}"></a>`);
     }
@@ -334,7 +334,7 @@ describe('field wave item 12: a receipt per measured number, the rule text for a
   });
 
   test('false-positive bound: the field-wave plan itself raises only a small, pinned count', () => {
-    const text = fs.readFileSync(path.join(ROOT, 'docs', 'designs', 'GSTACK_FIELD_WAVE_2026_10_12.md'), 'utf8');
+    const text = fs.readFileSync(path.join(ROOT, 'docs', 'archive', 'GSTACK_FIELD_WAVE_2026_10_12.md'), 'utf8');
     const r = checkPlanReality(extractHeading(text, 'Implementation plan')!);
     expect(r.unquoted).toEqual([]);
     expect(r.unreceipted_numbers.length).toBeGreaterThan(0);

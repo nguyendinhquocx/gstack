@@ -38,6 +38,50 @@ Claude Code, the largest session journal and recent
 no paid call: the Codex rows report the cached model check and its age, and
 `--live` runs that check once. Paste its output into bug reports.
 
+<a id="doctor-scan-repo"></a>
+### Scan an untrusted repository before opening it (`gstack-doctor --scan-repo`)
+
+Run `~/.claude/skills/gstack/bin/gstack-doctor --scan-repo [path] [--json]`
+before opening or running Git, an IDE, a Dev Container, or an agent inside an
+untrusted repository (omitting `path` scans the current directory). The scan is
+strictly static and read-only in pure TypeScript: it never runs `git`, shells,
+or files from the target repository, refuses symlinks that point outside the
+repository root, and fails closed if a config file is unreadable, oversized, or
+malformed. It is designed for quiescent untrusted checkouts prior to opening
+(using component-wise symlink containment, `O_NOFOLLOW | O_NONBLOCK` opens,
+Linux `/proc/self/fd` verification, and POSIX inode checks rather than native
+FFI against concurrent local filesystem mutators).
+
+It checks five threat classes:
+
+- **Git config, hooks, and attributes** — `.git/config`, `config.worktree`,
+  bare-repository `config`/`hooks/`, `.gitmodules`, `.gitconfig`,
+  `.git/hooks/*` (non-`.sample` files), `.gitattributes` (root and nested),
+  and `.git` worktree `gitdir:` / `commondir` pointers for execution hooks,
+  shell aliases, credential helpers, `ext::` transports, custom
+  filter/diff/merge drivers, or out-of-root redirects.
+- **IDE auto-run and executable overrides** — `.vscode/tasks.json` (JSONC and
+  Unicode-escape aware) for `runOptions.runOn: folderOpen` or custom shell
+  overrides, plus `.vscode/settings.json` (including language override blocks)
+  and root or subdirectory `*.code-workspace` files (including `path` and
+  `file://` member folders) for executable and terminal environment overrides.
+- **Dev Containers** — `.devcontainer.json`, `.devcontainer/*/devcontainer.json`,
+  and structurally parsed `dockerComposeFile` YAML files for host-side
+  `initializeCommand`, `privileged` flags, unconfined capabilities, and
+  sensitive host mounts (`mounts`, `workspaceMount`, and `runArgs` touching
+  `docker.sock`, `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.kube`, bare `$HOME`
+  or `/home/<user>` / `/Users/<user>`, `/run`, `/etc`, or `/`).
+- **Repo-local agent and MCP configs** — `.mcp.json`, `.cursor/mcp.json`,
+  `.vscode/mcp.json`, `.claude/settings*.json`, `.codex/config.toml`, and
+  `.codex/hooks.json` for local commands, lifecycle hooks, environment
+  overrides, or disabled sandboxes.
+- **Invisible Unicode and bidirectional spoofing** — Unicode Tags
+  (`U+E0000..U+E007F`), bidirectional overrides/isolates/marks (Trojan Source),
+  and zero-width or variation-selector smuggling clusters in agent instructions.
+
+Exit codes: `0` clean, `1` findings or fail-closed warnings, `2` usage error.
+Pass `--json` for machine-readable output (`{ ok, root, scanned_files, findings, warnings }`).
+
 ---
 
 ## Quick answers
@@ -4206,7 +4250,7 @@ matching section in the crew guide.
 
 <a id="eval-plan-stale"></a>[`eval-plan-stale`](../crew/docs/troubleshooting.md#eval-plan-stale) · <a id="eval-price-missing"></a>[`eval-price-missing`](../crew/docs/troubleshooting.md#eval-price-missing) · <a id="eval-quick-look-no-number"></a>[`eval-quick-look-no-number`](../crew/docs/troubleshooting.md#eval-quick-look-no-number) · <a id="eval-report-no-answer-only"></a>[`eval-report-no-answer-only`](../crew/docs/troubleshooting.md#eval-report-no-answer-only) · <a id="eval-report-no-gstack-row"></a>[`eval-report-no-gstack-row`](../crew/docs/troubleshooting.md#eval-report-no-gstack-row) · <a id="eval-report-third-model-unnamed"></a>[`eval-report-third-model-unnamed`](../crew/docs/troubleshooting.md#eval-report-third-model-unnamed)
 
-<a id="eval-report-unplanted-zero"></a>[`eval-report-unplanted-zero`](../crew/docs/troubleshooting.md#eval-report-unplanted-zero) · <a id="eval-stage0-unproven"></a>[`eval-stage0-unproven`](../crew/docs/troubleshooting.md#eval-stage0-unproven) · <a id="evidence-bundle-invalid"></a>[`evidence-bundle-invalid`](../crew/docs/troubleshooting.md#evidence-bundle-invalid) · <a id="evidence-identity-unknown"></a>[`evidence-identity-unknown`](../crew/docs/troubleshooting.md#evidence-identity-unknown) · <a id="evidence-too-large"></a>[`evidence-too-large`](../crew/docs/troubleshooting.md#evidence-too-large) · <a id="evidence-unverified"></a>[`evidence-unverified`](../crew/docs/troubleshooting.md#evidence-unverified)
+<a id="eval-aa-failed"></a>[`eval-aa-failed`](../crew/docs/troubleshooting.md#eval-aa-failed) · <a id="eval-aa-inconclusive"></a>[`eval-aa-inconclusive`](../crew/docs/troubleshooting.md#eval-aa-inconclusive) · <a id="eval-grader-lock-invalid"></a>[`eval-grader-lock-invalid`](../crew/docs/troubleshooting.md#eval-grader-lock-invalid) · <a id="eval-grader-tampered"></a>[`eval-grader-tampered`](../crew/docs/troubleshooting.md#eval-grader-tampered) · <a id="eval-report-unplanted-zero"></a>[`eval-report-unplanted-zero`](../crew/docs/troubleshooting.md#eval-report-unplanted-zero) · <a id="eval-selftest-failed"></a>[`eval-selftest-failed`](../crew/docs/troubleshooting.md#eval-selftest-failed) · <a id="eval-selftest-inconclusive"></a>[`eval-selftest-inconclusive`](../crew/docs/troubleshooting.md#eval-selftest-inconclusive) · <a id="eval-stage0-unproven"></a>[`eval-stage0-unproven`](../crew/docs/troubleshooting.md#eval-stage0-unproven) · <a id="evidence-bundle-invalid"></a>[`evidence-bundle-invalid`](../crew/docs/troubleshooting.md#evidence-bundle-invalid) · <a id="evidence-identity-unknown"></a>[`evidence-identity-unknown`](../crew/docs/troubleshooting.md#evidence-identity-unknown) · <a id="evidence-too-large"></a>[`evidence-too-large`](../crew/docs/troubleshooting.md#evidence-too-large) · <a id="evidence-unverified"></a>[`evidence-unverified`](../crew/docs/troubleshooting.md#evidence-unverified)
 
 <a id="execution-unknown"></a>[`execution-unknown`](../crew/docs/troubleshooting.md#execution-unknown) · <a id="failure-cause-newer"></a>[`failure-cause-newer`](../crew/docs/troubleshooting.md#failure-cause-newer) · <a id="fetch-rerun-blocked"></a>[`fetch-rerun-blocked`](../crew/docs/troubleshooting.md#fetch-rerun-blocked) · <a id="fetch-rerun-spent"></a>[`fetch-rerun-spent`](../crew/docs/troubleshooting.md#fetch-rerun-spent) · <a id="fetch-violation"></a>[`fetch-violation`](../crew/docs/troubleshooting.md#fetch-violation) · <a id="first-use-no-private-drive"></a>[`first-use-no-private-drive`](../crew/docs/troubleshooting.md#first-use-no-private-drive)
 

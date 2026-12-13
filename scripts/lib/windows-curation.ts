@@ -539,6 +539,10 @@ export const KNOWN_WINDOWS_INCOMPATIBLE: Array<{ file: string; reason: string }>
     reason: 'split from test/review-pass.test.ts, which Windows never ran (its POSIX mode-bit check): runs bin/gstack-review-dispatch (a shebang) and bash git fixtures through test/helpers/review-pass-harness.ts',
   },
   {
+    file: 'test/review-log-pass-scoped-ledger-ids.test.ts',
+    reason: 'drives bin/gstack-review-log, gstack-review-read, gstack-review-scope, gstack-approvals and gstack-ship-receipt (shebangs) through test/helpers/ship-bin-fixture.ts like test/ship-receipt-carry-absorbed.test.ts; windows-latest fails every case at the first bin spawn',
+  },
+  {
     file: 'test/review-pass-write-tool.test.ts',
     reason: 'runs bin/gstack-review-dispatch (a shebang) and bash git fixtures through test/helpers/review-pass-harness.ts, like the other review-pass files',
   },
@@ -713,6 +717,10 @@ export const KNOWN_WINDOWS_SAFE: Array<{ file: string; reason: string }> = [
   {
     file: 'test/codex-windows-hook-launch.test.ts',
     reason: 'runs bin/gstack-settings-hook and setup Codex hook launcher through lib/script-invocation.ts (runBashSync) and executes generated commandWindows in native Windows PowerShell',
+  },
+  {
+    file: 'test/codex-persistent.test.ts',
+    reason: 'invokes bin/gstack-codex-persistent-check.ts and bin/gstack-config through lib/script-invocation.ts (runScriptSync) with os.tmpdir state only and guards POSIX symlink/mode assertions on win32',
   },
 ];
 

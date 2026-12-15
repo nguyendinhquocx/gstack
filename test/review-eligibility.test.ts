@@ -1,13 +1,16 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import * as fs from 'node:fs';
+import * as os from 'node:os';
 import * as path from 'node:path';
+import { evaluateReviewRun } from '../lib/review-eligibility';
 import { DEFAULT_POLICY, MERGE_KEY_VERSION } from '../lib/ship-policy';
 import { CHECK_IDS } from '../lib/pregate';
-import { bindReceipt, extractReceipt, renderReceiptBlock } from '../lib/ship-receipt';
+import { bindReceipt, extractReceipt, orderReceipt, renderReceiptBlock } from '../lib/ship-receipt';
 import { changeRunRecord, runRecordPath } from '../lib/ship-run-record';
-import { placeRunEntry } from '../lib/pr-review-history';
+import { abandonMarker, placeRunEntry, runStub, stopMarker } from '../lib/pr-review-history';
 import { ready, type QueueContext } from '../lib/ship-queue';
 import { landDirect, verifyPin } from '../lib/ship-queue-land-direct';
+import { promptHash } from '../lib/review-brief-check';
 import { cleanup, makeFixtureRepo, runBin, type FixtureRepo } from './helpers/restamp-fixture';
 
 const repos: FixtureRepo[] = [];
@@ -251,12 +254,32 @@ describe.skipIf(process.platform === 'win32')('review evidence across logging, r
       fs.writeFileSync(p.body, renderReceiptBlock({ ...original, review_loop: { ...original.review_loop!, ...patch } }));
       p.verify(code);
     }
-    // Voided and abandoned prior runs with unrecorded blockers do not poison a clean successor; active prior runs do.
-    fs.writeFileSync(p.body, placeRunEntry(renderReceiptBlock(original), { head: 'b'.repeat(40), run: 'prior-void', status: 'voided', review_loop: { ...original.review_loop!, unrecorded: 3 } }));
+    // Voided, 2-line abandoned, and superseded 2-line stopped prior runs with unrecorded blockers do not poison a clean successor;
+    // active prior runs and same-head stops still fail closed across verify, bindReceipt, ready, verifyPin, and landDirect.
+    const priorHead = 'b'.repeat(40);
+    const priorTree = '1'.repeat(40);
+    const unrecLoop = { ...original.review_loop!, unrecorded: 3 };
+    fs.writeFileSync(p.body, placeRunEntry(renderReceiptBlock(original), runStub({ head: priorHead, run: 'prior-void', status: 'voided', loop: unrecLoop })));
     p.verify();
-    fs.writeFileSync(p.body, placeRunEntry(renderReceiptBlock(original), { head: 'b'.repeat(40), run: 'prior-abandoned', mark: 'abandoned', review_loop: { ...original.review_loop!, unrecorded: 3 } }));
+    const twoLineAbandoned = placeRunEntry(
+      placeRunEntry(renderReceiptBlock(original), runStub({ head: priorHead, run: 'prior-abandoned', status: 'started', loop: unrecLoop })),
+      abandonMarker({ head: priorHead, run: 'prior-abandoned', by: 'Captain', reason: 'superseded by clean rerun' }),
+    );
+    fs.writeFileSync(p.body, twoLineAbandoned);
     p.verify();
-    fs.writeFileSync(p.body, placeRunEntry(renderReceiptBlock(original), { head: 'b'.repeat(40), run: 'prior', review_loop: { ...original.review_loop!, unrecorded: 3 } }));
+    const twoLineStopped = placeRunEntry(
+      placeRunEntry(renderReceiptBlock(original), runStub({ head: priorHead, run: 'prior-stopped', status: 'started', loop: unrecLoop })),
+      stopMarker({ head: priorHead, tree: priorTree, run: 'prior-stopped', review_loop: { passes: 1, blocking_found: 1, deferred: 0, rounds: 1 } }),
+    );
+    fs.writeFileSync(p.body, twoLineStopped);
+    p.verify();
+    const sameHeadStopped = placeRunEntry(
+      placeRunEntry(renderReceiptBlock(original), runStub({ head: original.head, run: 'prior-same-head', status: 'started', loop: unrecLoop })),
+      stopMarker({ head: original.head, tree: priorTree, run: 'prior-same-head', review_loop: { passes: 1, blocking_found: 1, deferred: 0, rounds: 1 } }),
+    );
+    fs.writeFileSync(p.body, sameHeadStopped);
+    p.verify('REVIEW_UNRECORDED_BLOCKERS');
+    fs.writeFileSync(p.body, placeRunEntry(renderReceiptBlock(original), { head: priorHead, run: 'prior', review_loop: unrecLoop }));
     p.verify('REVIEW_UNRECORDED_BLOCKERS');
   }, 180_000);
 
@@ -354,4 +377,681 @@ describe.skipIf(process.platform === 'win32')('review evidence across logging, r
     expect(bypassed.status, bypassed.out + bypassed.err).toBe(3);
     expect(bypassed.out + bypassed.err).toContain('REVIEW_EVIDENCE_AMBIGUOUS');
   }, 120_000);
+
+  test('legacy proof accepts consistent custom pass labels and combined-pass voices judge while refusing drift, blockers, escapes, and duplicates', () => {
+    const f = fixture();
+    const cli = (...args: string[]) => f.ok('review-dispatch', ...args);
+    const dir = f.primary;
+    const manifest = path.join(dir, 'pass-manifest.json');
+    const ledger = f.ledger;
+    const merged = path.join(dir, 'merged.jsonl');
+    const judged = f.judged;
+    const judgedVoices = path.join(dir, 'judged-voices.jsonl');
+
+    cli('pass', '--base', 'main', '--out', dir, '--pass', 'final-p1', '--', '--prior-rounds', '1', '--prior-full', '1', '--depth-floor', 'full', '--gate-tagged', '0');
+    const runRole = (stage: 'specialists' | 'red-team' | 'voices', role: string, subIdx: number, body: string, extraCollect: string[] = []) => {
+      const reader = json(manifest).readers.find((r: any) => r.role === role);
+      expect(reader, `missing planned reader ${role} in ${stage}`).toBeTruthy();
+      cli('mark', '--manifest', manifest, '--reader', reader.reader, '--state', 'intent');
+      cli('mark', '--manifest', manifest, '--reader', reader.reader, '--state', 'created', '--path', String(subIdx));
+      const who = ['--ledger', ledger, '--role', role, ...(reader.name ? ['--name', reader.name] : [])];
+      cli('sent', ...who, '--sent', reader.file);
+      const output = path.join(dir, `${role}.md`);
+      fs.writeFileSync(output, `REVIEWED_TREE: ${f.tree} ${f.work}\nREVIEW_VERDICT: blocking=0\n\n${body}\n`);
+      cli('collect', ...who, '--output', output, '--merged', merged, '--manifest', manifest, ...extraCollect);
+      cli('mark', '--manifest', manifest, '--reader', reader.reader, '--state', 'collected');
+    };
+
+    cli('sweep', '--manifest', manifest, '--stage', 'specialists', '--phase', 'start');
+    runRole('specialists', 'specialist-batched', 1, 'NO FINDINGS');
+    cli('sweep', '--manifest', manifest, '--stage', 'specialists', '--phase', 'end');
+
+    cli('stage', '--manifest', manifest, '--stage', 'red-team');
+    cli('sweep', '--manifest', manifest, '--stage', 'red-team', '--phase', 'start');
+    runRole('red-team', 'red-team', 2, 'NO FINDINGS');
+    cli('sweep', '--manifest', manifest, '--stage', 'red-team', '--phase', 'end');
+
+    cli('judge', '--ledger', ledger, '--merged', merged, '--judged', judged);
+
+    cli('stage', '--manifest', manifest, '--stage', 'voices');
+    cli('sweep', '--manifest', manifest, '--stage', 'voices', '--phase', 'start');
+    runRole('voices', 'adversarial-native', 3, '[LOW] [V-1] worker.ts:1 — Minor note\nBlocks: no');
+    runRole('voices', 'outside-voice', 4, '[MEDIUM] [V-2] worker.ts:1 — Advisory note\nBlocks: no',
+      ['--outside-model', 'openai/gpt-6.3-astra', '--outside-provider', 'openai', '--native-model', 'google/gemini-4-neon']);
+    cli('sweep', '--manifest', manifest, '--stage', 'voices', '--phase', 'end');
+
+    const voiceDecisions = lines(merged).map((m: any, idx: number) => ({
+      id: m.id,
+      severity: idx === 0 ? 'LOW' : 'MEDIUM',
+      reason: 'non-blocking voice note',
+    }));
+    expect(voiceDecisions).toHaveLength(2);
+    fs.writeFileSync(judgedVoices, voiceDecisions.map(d => JSON.stringify(d) + '\n').join(''));
+    cli('judge', '--ledger', ledger, '--merged', merged, '--judged', judgedVoices);
+    expect(cli('verify', '--ledger', ledger, '--outside-voice-out', path.join(f.run, 'voice.json'))).toContain('VERIFY: clean');
+    f.ok('review-log', '--finish', f.start(), '--findings', judged, JSON.stringify(pass));
+    const voiceNotes = voiceDecisions.map(d => ({ ...d, ledger_id: `p1/${d.id}`, action: 'noted' }));
+    f.ok('review-log', '--finish', f.ok('review-log', '--start', 'adversarial-review'), JSON.stringify({ ...pass, skill: 'adversarial-review', review_scope: undefined, findings: voiceNotes }));
+
+    const baseEvents = lines(ledger);
+    expect(baseEvents.filter((e: any) => e.event === 'rendered')).toHaveLength(4);
+    expect(baseEvents.filter((e: any) => e.event === 'fetch-sweep')).toHaveLength(3);
+    expect(baseEvents.filter((e: any) => e.event === 'judge')).toHaveLength(2);
+    expect(json(manifest).pass).toBe('final-p1');
+
+    f.changeRow({ pass: undefined, review_scope: undefined });
+    const p = pipeline(f);
+    expect(f.summarize().err).toContain('REVIEW_METADATA_MISSING');
+    const recovered = f.summarize(legacy);
+    expect(recovered.status, recovered.err).toBe(0);
+    expect(json(f.summary)).toMatchObject({
+      mode: 'legacy-unique-proof',
+      scope: 'unknown',
+      passes: 1,
+      noted: 2,
+      ledgers_read: 1,
+      proof: { head: f.head, tree: f.tree, run: 'second', pass: 'p1' },
+    });
+    const written = p.issue(legacy);
+    expect(written.status, written.err).toBe(0);
+    expect(extractReceipt(p.text()).receipt!.review_loop?.mode).toBe('legacy-unique-proof');
+    p.verify();
+
+    const manifestOrig = fs.readFileSync(manifest, 'utf8');
+    const ledgerOrig = fs.readFileSync(ledger, 'utf8');
+    const judgedOrig = fs.readFileSync(judged, 'utf8');
+    const judgedVoicesOrig = fs.readFileSync(judgedVoices, 'utf8');
+    const restore = () => {
+      if (fs.existsSync(judgedVoices) && fs.lstatSync(judgedVoices).isSymbolicLink()) fs.unlinkSync(judgedVoices);
+      fs.writeFileSync(manifest, manifestOrig);
+      fs.writeFileSync(ledger, ledgerOrig);
+      fs.writeFileSync(judged, judgedOrig);
+      fs.writeFileSync(judgedVoices, judgedVoicesOrig);
+    };
+    const writeLedger = (events: any[]) => fs.writeFileSync(ledger, events.map(e => JSON.stringify(e) + '\n').join(''));
+
+    for (const badPass of ['', '   ']) {
+      write(manifest, { ...json(manifest), pass: badPass });
+      expect(f.summarize(legacy).err).toContain('REVIEW_EVIDENCE_AMBIGUOUS');
+      restore();
+    }
+    for (const eventKind of ['rendered', 'fetch-sweep'] as const) {
+      for (const wrongPass of ['p1', 'final-p2']) {
+        const mutated = lines(ledger);
+        const idx = mutated.findIndex((e: any) => e.event === eventKind);
+        expect(idx).toBeGreaterThanOrEqual(0);
+        mutated[idx] = { ...mutated[idx], pass: wrongPass };
+        writeLedger(mutated);
+        expect(f.summarize(legacy).err).toContain('REVIEW_EVIDENCE_AMBIGUOUS');
+        restore();
+      }
+    }
+
+    const criticalVoices = [
+      { ...voiceDecisions[0], severity: 'CRITICAL', reason: 'promoted blocker' },
+      voiceDecisions[1],
+    ];
+    const criticalText = criticalVoices.map(d => JSON.stringify(d) + '\n').join('');
+    fs.writeFileSync(judgedVoices, criticalText);
+    const critLedger = lines(ledger);
+    const lastJudgeIdx = critLedger.map((e: any) => e.event).lastIndexOf('judge');
+    critLedger[lastJudgeIdx] = { ...critLedger[lastJudgeIdx], judged_sha256: promptHash(criticalText), promoted: 1 };
+    writeLedger(critLedger);
+    const critRes = f.summarize(legacy);
+    expect(critRes.status).toBe(3);
+    expect(critRes.err).toContain('REVIEW_UNRECORDED_BLOCKERS');
+    restore();
+
+    for (const which of ['first', 'last'] as const) {
+      const mutated = lines(ledger);
+      const idx = which === 'first'
+        ? mutated.findIndex((e: any) => e.event === 'judge')
+        : mutated.map((e: any) => e.event).lastIndexOf('judge');
+      mutated[idx] = { ...mutated[idx], ok: false };
+      writeLedger(mutated);
+      expect(f.summarize(legacy).status).toBe(3);
+      restore();
+    }
+
+    const outsideVoices = path.join(f.root, 'outside-voices.jsonl');
+    fs.writeFileSync(outsideVoices, judgedVoicesOrig);
+    fs.unlinkSync(judgedVoices);
+    fs.symlinkSync(outsideVoices, judgedVoices);
+    expect(f.summarize(legacy).err).toContain('REVIEW_EVIDENCE_AMBIGUOUS');
+    restore();
+
+    const siblingVoices = path.join(dir, 'judged-copy.jsonl');
+    fs.writeFileSync(siblingVoices, judgedVoicesOrig);
+    fs.unlinkSync(judgedVoices);
+    fs.symlinkSync(siblingVoices, judgedVoices);
+    expect(f.summarize(legacy).err).toContain('REVIEW_EVIDENCE_AMBIGUOUS');
+    fs.unlinkSync(siblingVoices);
+    restore();
+
+    const dupVoiceJudge = lines(ledger);
+    const firstJudgeIdx = dupVoiceJudge.findIndex((e: any) => e.event === 'judge');
+    const lastVoiceJudgeIdx = dupVoiceJudge.map((e: any) => e.event).lastIndexOf('judge');
+    const voiceJudge = dupVoiceJudge[lastVoiceJudgeIdx];
+    dupVoiceJudge.push({ ...voiceJudge, at: new Date(Date.parse(voiceJudge.at) + 100).toISOString() });
+    writeLedger(dupVoiceJudge);
+    expect(f.summarize(legacy).err).toContain('REVIEW_EVIDENCE_AMBIGUOUS');
+    restore();
+
+    const onlyVoiceJudge = lines(ledger).filter((_: any, i: number) => i !== firstJudgeIdx);
+    writeLedger(onlyVoiceJudge);
+    expect(f.summarize(legacy).err).toContain('REVIEW_EVIDENCE_AMBIGUOUS');
+    restore();
+
+    const extraJudged = path.join(dir, 'judged-extra.jsonl');
+    fs.writeFileSync(extraJudged, judgedVoicesOrig);
+    const extraJudgeLedger = lines(ledger);
+    extraJudgeLedger.push({
+      ...voiceJudge,
+      judged: extraJudged,
+      judged_sha256: promptHash(judgedVoicesOrig),
+      at: new Date(Date.parse(voiceJudge.at) + 100).toISOString(),
+    });
+    writeLedger(extraJudgeLedger);
+    expect(f.summarize(legacy).err).toContain('REVIEW_EVIDENCE_AMBIGUOUS');
+    fs.unlinkSync(extraJudged);
+    restore();
+
+    fs.writeFileSync(judged, JSON.stringify({ id: 'extra', severity: 'LOW', reason: 'tampered' }) + '\n');
+    expect(f.summarize(legacy).err).toContain('REVIEW_EVIDENCE_AMBIGUOUS');
+    restore();
+
+    const dupOutputLedger = lines(ledger);
+    const outIdx = dupOutputLedger.findIndex((e: any) => e.event === 'output' && e.reader === 'outside-voice');
+    expect(outIdx).toBeGreaterThanOrEqual(0);
+    const dupOut = dupOutputLedger[outIdx];
+    dupOutputLedger.splice(outIdx + 1, 0, { ...dupOut, ids: [], at: dupOut.at });
+    writeLedger(dupOutputLedger);
+    expect(f.summarize(legacy).status).toBe(3);
+    restore();
+
+    const mWithExtra = json(manifest);
+    mWithExtra.readers.push({ reader: 'targeted', stage: 'voices', role: 'targeted', title: 'targeted', state: 'planned' });
+    write(manifest, mWithExtra);
+    expect(f.summarize(legacy).status).toBe(3);
+    restore();
+
+    expect(f.summarize(legacy).status).toBe(0);
+  }, 180_000);
+
+  test('carried stage tree accepts Pass 1 at carriedFromTree and Pass 2 at currentTree after a changelog.d HTML-comment edit, while failing closed on third trees, dirty workdirs, and code changes', () => {
+    const f = fixture();
+    dispatch(f);
+    const tree1 = f.tree;
+
+    // 1-line changelog.d/ HTML-comment edit between Pass 1 (tree1) and Pass 2 (tree2).
+    const frag = path.join(f.work, 'changelog.d', `${branch}.md`);
+    fs.appendFileSync(frag, '<!-- release-note: verified wording -->\n');
+    f.repo.git('commit', '-qam', 'docs: add changelog fragment html comment');
+    const tree2 = f.repo.git('rev-parse', 'HEAD^{tree}');
+    expect(tree2).not.toBe(tree1);
+
+    // Positive 1: Pass 1 alone carried from tree1 -> tree2 still clears cleanly.
+    const carriedPass1 = f.summarize();
+    expect(carriedPass1.status, carriedPass1.err + carriedPass1.out).toBe(0);
+    expect(carriedPass1.err).toContain(`STAGE_TREE_CARRIED: recorded_tree=${tree1.slice(0, 12)} current_tree=${tree2.slice(0, 12)} mode=plain_docs`);
+    expect(carriedPass1.err).toContain('REVIEW_ELIGIBILITY: mode=strict');
+    expect(JSON.parse(carriedPass1.out)).toMatchObject({ passes: 1, review_complete: true, blocking_found: 0 });
+
+    // Positive 2 (GBRA-1543 / gbrain#11830): Pass 2 started & finished at tree2 while Pass 1 stages carried from tree1 -> tree2.
+    f.ok('review-log', '--finish', f.start(), JSON.stringify({ ...pass, pass: 2 }));
+    const carriedPass2 = f.summarize();
+    expect(carriedPass2.status, carriedPass2.err + carriedPass2.out).toBe(0);
+    expect(carriedPass2.err).toContain(`STAGE_TREE_CARRIED: recorded_tree=${tree1.slice(0, 12)} current_tree=${tree2.slice(0, 12)} mode=plain_docs`);
+    expect(carriedPass2.err).toContain('REVIEW_ELIGIBILITY: mode=strict');
+    expect(JSON.parse(carriedPass2.out)).toMatchObject({ passes: 2, review_complete: true, blocking_found: 0 });
+
+    // Negative 1: Pass 2 bound to a third stale/mutated tree (neither tree1 nor tree2) must fail closed with REVIEW_TREE_MISMATCH.
+    const logBackup = fs.readFileSync(f.log, 'utf8');
+    const thirdTree = 'c'.repeat(40);
+    const mutatedRows = lines(f.log);
+    const pass2Idx = mutatedRows.map((r: any) => r.skill === 'review' && r.pass === 2).lastIndexOf(true);
+    expect(pass2Idx).toBeGreaterThanOrEqual(0);
+    mutatedRows[pass2Idx] = {
+      ...mutatedRows[pass2Idx],
+      tree: thirdTree,
+      wtree: thirdTree,
+      review_binding: { ...mutatedRows[pass2Idx].review_binding, start_wtree: thirdTree, end_wtree: thirdTree },
+    };
+    fs.writeFileSync(f.log, mutatedRows.map((r: any) => JSON.stringify(r) + '\n').join(''));
+    const thirdRes = f.summarize();
+    expect(thirdRes.status).toBe(3);
+    expect(thirdRes.err).toContain('REVIEW_TREE_MISMATCH');
+    fs.writeFileSync(f.log, logBackup);
+
+    // Negative 2: dirty working tree must fail closed even for a plain changelog.d edit.
+    fs.appendFileSync(frag, '<!-- uncommitted edit -->\n');
+    const dirtyRes = f.summarize();
+    expect(dirtyRes.status).toBe(3);
+    expect(dirtyRes.err).toContain('REVIEW_TREE_MISMATCH');
+    expect(JSON.parse(dirtyRes.out).review_complete).toBe(false);
+    f.repo.git('checkout', '--', frag);
+
+    // Negative 3: code change between tree1 and HEAD must fail closed even alongside a changelog.d comment.
+    fs.writeFileSync(path.join(f.work, 'worker.ts'), 'export const size = 2;\n');
+    fs.appendFileSync(frag, '<!-- comment paired with code change -->\n');
+    f.repo.git('commit', '-qam', 'feat: unreviewed code change');
+    const codeRes = f.summarize();
+    expect(codeRes.status).toBe(3);
+    expect(codeRes.err).toContain('REVIEW_TREE_MISMATCH');
+    expect(JSON.parse(codeRes.out).review_complete).toBe(false);
+  }, 120_000);
+});
+
+describe('extractReceipt prior-run aggregation by run ID', () => {
+  const HEAD_OLD = 'a'.repeat(40);
+  const HEAD_OLD_2 = 'c'.repeat(40);
+  const HEAD_CUR = 'b'.repeat(40);
+  const TREE_OLD = '1'.repeat(40);
+  const TREE_OLD_2 = '2'.repeat(40);
+  const cleanLoop = { passes: 1, blocking_found: 0, deferred: 0, scope: 'frozen', rounds: 1 };
+  const unrecLoop = { passes: 1, blocking_found: 1, deferred: 0, unrecorded: 1, rounds: 1 };
+  const cleanReceipt = (overrides: Record<string, unknown> = {}) =>
+    orderReceipt({ schema_version: 1, pr: 33, head: HEAD_CUR, base: 'main', version: '1.111.5.0', run: 'ship-2', review_loop: cleanLoop, ...overrides } as any);
+  const withRawRuns = (receiptObj: ReturnType<typeof cleanReceipt>, linesText: readonly string[]) =>
+    `${renderReceiptBlock(receiptObj)}\n\`\`\`gstack-receipt-runs\n${linesText.join('\n')}\n\`\`\`\n`;
+
+  test('2-line abandonMarker, voided sibling, and superseded stopMarker close prior unrecorded blockers for the same non-empty run ID', () => {
+    const baseBody = renderReceiptBlock(cleanReceipt());
+
+    const abandoned2Line = placeRunEntry(
+      placeRunEntry(baseBody, runStub({ head: HEAD_OLD, run: 'ship-1', status: 'started', loop: unrecLoop })),
+      abandonMarker({ head: HEAD_OLD, run: 'ship-1', by: 'Captain', reason: 'superseded' }),
+    );
+    expect(extractReceipt(abandoned2Line).errors).toEqual([]);
+    expect(bindReceipt(abandoned2Line, '33', [HEAD_CUR]).ok).toBe(true);
+
+    // Abandoning a prior run that occurred on the same head still closes that abandoned run when a clean successor receipt exists.
+    const abandonedSameHead = placeRunEntry(
+      placeRunEntry(baseBody, runStub({ head: HEAD_CUR, run: 'ship-1', status: 'started', loop: unrecLoop })),
+      abandonMarker({ head: HEAD_CUR, run: 'ship-1', by: 'Captain', reason: 'infra restart' }),
+    );
+    expect(extractReceipt(abandonedSameHead).errors).toEqual([]);
+
+    // Path-prefixed legacy run IDs normalize to the same run ID as their sibling abandon marker.
+    const pathPrefixedRun = withRawRuns(cleanReceipt(), [
+      JSON.stringify({ head: HEAD_OLD, run: '/home/u/.capy/work/ship-1', status: 'started', review_loop: unrecLoop }),
+      JSON.stringify(abandonMarker({ head: HEAD_OLD, run: 'ship-1', by: 'Captain', reason: 'superseded' })),
+    ]);
+    expect(extractReceipt(pathPrefixedRun).errors).toEqual([]);
+
+    // 2-line voided sibling (in addition to 1-line voided stub) closes the run.
+    const voided2Line = withRawRuns(cleanReceipt(), [
+      JSON.stringify(runStub({ head: HEAD_OLD, run: 'ship-1', status: 'started', loop: unrecLoop })),
+      JSON.stringify(runStub({ head: HEAD_OLD, run: 'ship-1', status: 'voided', loop: cleanLoop })),
+    ]);
+    expect(extractReceipt(voided2Line).errors).toEqual([]);
+
+    // Real 2-line stopMarker on a superseded head (both same old head and cross-head fix commit before stop) clears when current receipt is clean.
+    const stopped2Line = placeRunEntry(
+      placeRunEntry(baseBody, runStub({ head: HEAD_OLD, run: 'ship-1', status: 'started', loop: unrecLoop })),
+      stopMarker({ head: HEAD_OLD, tree: TREE_OLD, run: 'ship-1', review_loop: { passes: 1, blocking_found: 1, deferred: 0, rounds: 1 } }),
+    );
+    expect(extractReceipt(stopped2Line).errors).toEqual([]);
+    expect(bindReceipt(stopped2Line, '33', [HEAD_CUR]).ok).toBe(true);
+
+    const stoppedCrossOldHead = placeRunEntry(
+      placeRunEntry(baseBody, runStub({ head: HEAD_OLD, run: 'ship-1', status: 'started', loop: unrecLoop })),
+      stopMarker({ head: HEAD_OLD_2, tree: TREE_OLD_2, run: 'ship-1', review_loop: unrecLoop }),
+    );
+    expect(extractReceipt(stoppedCrossOldHead).errors).toEqual([]);
+
+    // Multiple distinct closed prior runs (one abandoned, one superseded stop) coexist cleanly.
+    const multiClosed = placeRunEntry(stopped2Line, runStub({ head: HEAD_OLD_2, run: 'ship-0', status: 'started', loop: unrecLoop }));
+    const multiClosedDone = placeRunEntry(multiClosed, abandonMarker({ head: HEAD_OLD_2, run: 'ship-0', by: 'Captain', reason: 'parked' }));
+    expect(extractReceipt(multiClosedDone).errors).toEqual([]);
+
+    // Clean current receipt backed by fix_checks or cleared_by_trailer also supersedes an older stopped run.
+    const fixCheckClean = cleanReceipt({ review_loop: { passes: 0, blocking_found: 0, deferred: 0, fix_checks: 1 } });
+    const stoppedWithFixCheck = placeRunEntry(
+      placeRunEntry(renderReceiptBlock(fixCheckClean), runStub({ head: HEAD_OLD, run: 'ship-1', status: 'started', loop: unrecLoop })),
+      stopMarker({ head: HEAD_OLD, tree: TREE_OLD, run: 'ship-1' }),
+    );
+    expect(extractReceipt(stoppedWithFixCheck).errors).toEqual([]);
+  });
+
+  test('fails closed on unclosed prior runs, mismatched run IDs, and missing or empty run IDs', () => {
+    const baseBody = renderReceiptBlock(cleanReceipt());
+
+    // Unclosed prior run with unrecorded > 0 fails closed.
+    const unclosed = placeRunEntry(baseBody, runStub({ head: HEAD_OLD, run: 'ship-1', status: 'started', loop: unrecLoop }));
+    expect(extractReceipt(unclosed).errors[0]?.message).toContain('REVIEW_UNRECORDED_BLOCKERS');
+    expect(bindReceipt(unclosed, '33', [HEAD_CUR]).ok).toBe(false);
+
+    // Sibling abandon/stop/void on a DIFFERENT run ID never closes ship-1.
+    for (const marker of [
+      abandonMarker({ head: HEAD_OLD, run: 'ship-other', by: 'Captain', reason: 'wrong run' }),
+      stopMarker({ head: HEAD_OLD, tree: TREE_OLD, run: 'ship-other' }),
+      runStub({ head: HEAD_OLD, run: 'ship-other', status: 'voided', loop: cleanLoop }),
+    ]) {
+      const mismatched = placeRunEntry(unclosed, marker);
+      expect(extractReceipt(mismatched).errors[0]?.message).toContain('REVIEW_UNRECORDED_BLOCKERS');
+      expect(bindReceipt(mismatched, '33', [HEAD_CUR]).ok).toBe(false);
+    }
+
+    // Missing, empty, whitespace-only, or separator-only run IDs are NEVER grouped together and always fail closed.
+    for (const badRun of [undefined, '', '   ', '/', '///'] as const) {
+      const runProp = badRun === undefined ? {} : { run: badRun };
+      const twoMissingAbandon = withRawRuns(cleanReceipt(), [
+        JSON.stringify({ head: HEAD_OLD, ...runProp, status: 'started', review_loop: unrecLoop }),
+        JSON.stringify({ head: HEAD_OLD, ...runProp, mark: 'abandoned', by: 'Captain', reason: 'cannot group empty run' }),
+      ]);
+      expect(extractReceipt(twoMissingAbandon).errors[0]?.message).toContain('REVIEW_UNRECORDED_BLOCKERS');
+      expect(bindReceipt(twoMissingAbandon, '33', [HEAD_CUR]).ok).toBe(false);
+
+      const twoMissingStop = withRawRuns(cleanReceipt(), [
+        JSON.stringify({ head: HEAD_OLD, ...runProp, status: 'started', review_loop: unrecLoop }),
+        JSON.stringify({ head: HEAD_OLD, ...runProp, mark: 'stop', tree: TREE_OLD }),
+      ]);
+      expect(extractReceipt(twoMissingStop).errors[0]?.message).toContain('REVIEW_UNRECORDED_BLOCKERS');
+
+      const singleEmptyVoid = withRawRuns(cleanReceipt(), [
+        JSON.stringify({ head: HEAD_OLD, ...runProp, status: 'voided', review_loop: unrecLoop }),
+      ]);
+      expect(extractReceipt(singleEmptyVoid).errors[0]?.message).toContain('REVIEW_UNRECORDED_BLOCKERS');
+    }
+  });
+
+  test('fails closed on same-head stop, carried-from-stopped-head receipt, missing prior head, and missing or incomplete current review', () => {
+    const baseBody = renderReceiptBlock(cleanReceipt());
+
+    // Exact same-head, uppercase same-head, and short-SHA same-head stops must fail closed.
+    for (const sameHeadVal of [HEAD_CUR, HEAD_CUR.toUpperCase(), HEAD_CUR.slice(0, 12)]) {
+      const sameStop = withRawRuns(cleanReceipt(), [
+        JSON.stringify({ head: sameHeadVal, run: 'ship-1', status: 'started', review_loop: unrecLoop }),
+        JSON.stringify({ head: sameHeadVal, run: 'ship-1', mark: 'stop', tree: TREE_OLD }),
+      ]);
+      expect(extractReceipt(sameStop).errors[0]?.message).toContain('REVIEW_UNRECORDED_BLOCKERS');
+      expect(bindReceipt(sameStop, '33', [HEAD_CUR]).ok).toBe(false);
+    }
+
+    // Started at HEAD_OLD + stop at HEAD_CUR (or started at HEAD_CUR + stop at HEAD_OLD) must fail closed.
+    const stopOnCurrent = placeRunEntry(
+      placeRunEntry(baseBody, runStub({ head: HEAD_OLD, run: 'ship-1', status: 'started', loop: unrecLoop })),
+      stopMarker({ head: HEAD_CUR, tree: TREE_OLD, run: 'ship-1' }),
+    );
+    expect(extractReceipt(stopOnCurrent).errors[0]?.message).toContain('REVIEW_UNRECORDED_BLOCKERS');
+
+    const startedOnCurrent = placeRunEntry(
+      placeRunEntry(baseBody, runStub({ head: HEAD_CUR, run: 'ship-1', status: 'started', loop: unrecLoop })),
+      stopMarker({ head: HEAD_OLD, tree: TREE_OLD, run: 'ship-1' }),
+    );
+    expect(extractReceipt(startedOnCurrent).errors[0]?.message).toContain('REVIEW_UNRECORDED_BLOCKERS');
+
+    // A receipt carried from the stopped head (carry.from === HEAD_OLD) did not review a superseding head and must fail closed.
+    const carriedFromStopped = cleanReceipt({
+      carry: { from: HEAD_OLD, reason: 'release metadata', product_patch_id: 'none', changed_paths: ['metadata:changelog.d/x.md'], merge_commits: 0, range_diff: '', covers: [], reruns: [] },
+    });
+    const carriedBody = placeRunEntry(
+      placeRunEntry(renderReceiptBlock(carriedFromStopped), runStub({ head: HEAD_OLD, run: 'ship-1', status: 'started', loop: unrecLoop })),
+      stopMarker({ head: HEAD_OLD, tree: TREE_OLD, run: 'ship-1' }),
+    );
+    expect(extractReceipt(carriedBody).errors[0]?.message).toContain('REVIEW_UNRECORDED_BLOCKERS');
+
+    // Missing or empty prior.head with unrecorded > 0 (or empty stop.head) must fail closed.
+    for (const rawLines of [
+      [
+        JSON.stringify({ head: '', run: 'ship-1', status: 'started', review_loop: unrecLoop }),
+        JSON.stringify(stopMarker({ head: HEAD_OLD, tree: TREE_OLD, run: 'ship-1' })),
+      ],
+      [
+        JSON.stringify({ run: 'ship-1', status: 'started', review_loop: unrecLoop }),
+        JSON.stringify(stopMarker({ head: HEAD_OLD, tree: TREE_OLD, run: 'ship-1' })),
+      ],
+      [
+        JSON.stringify(runStub({ head: HEAD_OLD, run: 'ship-1', status: 'started', loop: unrecLoop })),
+        JSON.stringify({ head: '', run: 'ship-1', mark: 'stop', tree: TREE_OLD }),
+      ],
+    ]) {
+      const missingHead = withRawRuns(cleanReceipt(), rawLines);
+      expect(extractReceipt(missingHead).errors[0]?.message).toContain('REVIEW_UNRECORDED_BLOCKERS');
+      expect(bindReceipt(missingHead, '33', [HEAD_CUR]).ok).toBe(false);
+    }
+
+    // Current receipt missing review_loop, having zero review passes, incomplete review, or unrecorded > 0 must fail closed.
+    const noLoopReceipt = orderReceipt({ schema_version: 1, pr: 33, head: HEAD_CUR, base: 'main', version: '1.111.5.0', run: 'ship-2' });
+    const zeroPassReceipt = cleanReceipt({ review_loop: { passes: 0, blocking_found: 0, deferred: 0 } });
+    const incompleteReceipt = cleanReceipt({ review_loop: { ...cleanLoop, review_complete: false } });
+    const unrecCurrentReceipt = cleanReceipt({ review_loop: unrecLoop });
+    for (const [cur, expected] of [
+      [noLoopReceipt, 'REVIEW_UNRECORDED_BLOCKERS'],
+      [zeroPassReceipt, 'REVIEW_UNRECORDED_BLOCKERS'],
+      [incompleteReceipt, 'REVIEW_STAGES_INCOMPLETE'],
+      [unrecCurrentReceipt, 'REVIEW_UNRECORDED_BLOCKERS'],
+    ] as const) {
+      const body = placeRunEntry(
+        placeRunEntry(renderReceiptBlock(cur), runStub({ head: HEAD_OLD, run: 'ship-1', status: 'started', loop: unrecLoop })),
+        stopMarker({ head: HEAD_OLD, tree: TREE_OLD, run: 'ship-1' }),
+      );
+      expect(extractReceipt(body).errors[0]?.message).toContain(expected);
+      expect(bindReceipt(body, '33', [HEAD_CUR]).ok).toBe(false);
+    }
+
+    // Current receipt with unrecorded > 0 still fails closed even when prior run was abandoned.
+    const unrecCurWithAbandon = placeRunEntry(
+      placeRunEntry(renderReceiptBlock(unrecCurrentReceipt), runStub({ head: HEAD_OLD, run: 'ship-1', status: 'started', loop: unrecLoop })),
+      abandonMarker({ head: HEAD_OLD, run: 'ship-1', by: 'Captain', reason: 'superseded' }),
+    );
+    expect(extractReceipt(unrecCurWithAbandon).errors[0]?.message).toContain('REVIEW_UNRECORDED_BLOCKERS');
+  });
+
+  test('fails closed on malformed or tampered gstack-receipt-runs entries and unclosed runs blocks', () => {
+    const cases: Array<[string, string]> = [
+      ['invalid JSON line', withRawRuns(cleanReceipt(), ['{not-json'])],
+      ['non-object JSON line', withRawRuns(cleanReceipt(), ['["array"]'])],
+      ['entry missing head', withRawRuns(cleanReceipt(), [JSON.stringify({ run: 'ship-1', status: 'started', review_loop: cleanLoop })])],
+      ['entry with non-string run', withRawRuns(cleanReceipt(), [JSON.stringify({ head: HEAD_OLD, run: 123, status: 'started' })])],
+      ['entry with invalid status', withRawRuns(cleanReceipt(), [JSON.stringify({ head: HEAD_OLD, run: 'ship-1', status: 'closed' })])],
+      ['entry with invalid mark', withRawRuns(cleanReceipt(), [JSON.stringify({ head: HEAD_OLD, run: 'ship-1', mark: 'waived' })])],
+      ['entry with non-object review_loop', withRawRuns(cleanReceipt(), [JSON.stringify({ head: HEAD_OLD, run: 'ship-1', review_loop: 'none' })])],
+      ['entry with negative unrecorded even with abandon', withRawRuns(cleanReceipt(), [
+        JSON.stringify({ head: HEAD_OLD, run: 'ship-1', status: 'started', review_loop: { passes: 1, blocking_found: 1, deferred: 0, unrecorded: -1 } }),
+        JSON.stringify(abandonMarker({ head: HEAD_OLD, run: 'ship-1', by: 'Captain', reason: 'tampered' })),
+      ])],
+      ['entry with string unrecorded even with abandon', withRawRuns(cleanReceipt(), [
+        JSON.stringify({ head: HEAD_OLD, run: 'ship-1', status: 'started', review_loop: { passes: 1, blocking_found: 1, deferred: 0, unrecorded: '1' } }),
+        JSON.stringify(abandonMarker({ head: HEAD_OLD, run: 'ship-1', by: 'Captain', reason: 'tampered' })),
+      ])],
+      ['malformed abandon marker missing head cannot close run', withRawRuns(cleanReceipt(), [
+        JSON.stringify(runStub({ head: HEAD_OLD, run: 'ship-1', status: 'started', loop: unrecLoop })),
+        JSON.stringify({ head: '', run: 'ship-1', mark: 'abandoned', by: 'Captain', reason: 'missing head' }),
+      ])],
+      ['unclosed gstack-receipt-runs block', `${renderReceiptBlock(cleanReceipt())}\n\`\`\`gstack-receipt-runs\n${JSON.stringify(runStub({ head: HEAD_OLD, run: 'ship-1', status: 'started', loop: unrecLoop }))}\n`],
+      ['second runs block hiding unclosed unrecorded run', `${withRawRuns(cleanReceipt(), [JSON.stringify({ head: HEAD_OLD, run: 'ship-0', review_loop: cleanLoop })])}\n\`\`\`gstack-receipt-runs\n${JSON.stringify(runStub({ head: HEAD_OLD_2, run: 'ship-1', status: 'started', loop: unrecLoop }))}\n\`\`\`\n`],
+    ];
+    for (const [label, body] of cases) {
+      const ex = extractReceipt(body);
+      expect(ex.errors.length, label).toBeGreaterThan(0);
+      expect(bindReceipt(body, '33', [HEAD_CUR]).ok, label).toBe(false);
+    }
+  });
+});
+
+describe('evaluateReviewRun carried stage tree eligibility', () => {
+  const T0 = '0'.repeat(40);
+  const T1 = '1'.repeat(40);
+  const T2 = '2'.repeat(40);
+  const T3 = '3'.repeat(40);
+  const ROOT = '/tmp/carry-eval-repo';
+  const tempDirs: string[] = [];
+  afterEach(() => {
+    while (tempDirs.length) fs.rmSync(tempDirs.pop()!, { recursive: true, force: true });
+  });
+
+  const makeRow = (passNum: number, tree: string, overrides: Record<string, unknown> = {}) => ({
+    skill: 'review',
+    via: 'ship',
+    pass: passNum,
+    review_scope: 'frozen',
+    completed: true,
+    converged: true,
+    tree,
+    wtree: tree,
+    review_binding: { state: 'verified', start_wtree: tree, end_wtree: tree, started_at: '2026-12-14T20:00:00Z' },
+    findings: [],
+    ...overrides,
+  });
+
+  const makeLedger = (runDir: string, dirName: string, tree: string, reportedTree = tree) => {
+    const dir = path.join(runDir, dirName);
+    fs.mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, 'review-ledger.jsonl');
+    const fullTree = `${tree} ${ROOT}`;
+    const fullReported = `${reportedTree} ${ROOT}`;
+    fs.writeFileSync(file, [
+      JSON.stringify({ event: 'rendered', reader: 'specialist:batched', tree: fullTree }),
+      JSON.stringify({ event: 'output', reader: 'specialist:batched', tree: fullTree, reported_tree: fullReported, tree_ok: true }),
+    ].join('\n') + '\n');
+    return file;
+  };
+
+  const baseSummary = (overrides: Record<string, unknown> = {}) => ({
+    passes: 2,
+    blocking_found: 0,
+    deferred: 0,
+    noted: 0,
+    fixed: 0,
+    scope: 'frozen' as const,
+    review_complete: true,
+    review_tree: `${T2} ${ROOT}` as string | null | undefined,
+    ...overrides,
+  });
+
+  const baseInput = (overrides: Partial<Parameters<typeof evaluateReviewRun>[0]> = {}): Parameters<typeof evaluateReviewRun>[0] => ({
+    summary: baseSummary(),
+    rows: [makeRow(1, T1), makeRow(2, T2)],
+    files: [],
+    since: '2026-12-14T19:00:00Z',
+    base: 'main',
+    unlogged: [],
+    blockers: 0,
+    allowLegacy: false,
+    carriedFromTree: T1,
+    ...overrides,
+  });
+
+  test('accepts carried Pass 1 at carriedFromTree and Pass 2 at currentTree, including carried pass ledgers', () => {
+    const runDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gstack-carry-pos-'));
+    tempDirs.push(runDir);
+    const p1Ledger = makeLedger(runDir, 'p1', T1);
+    const p2LedgerCarried = makeLedger(runDir, 'p2', T1);
+    const p1VoicesCurrent = makeLedger(runDir, 'p1-voices', T2);
+
+    // Pass 1 carried from T1 -> T2 (final pass bound to carriedFromTree).
+    expect(evaluateReviewRun(baseInput({
+      summary: baseSummary({ passes: 1 }),
+      rows: [makeRow(1, T1)],
+      files: [p1Ledger],
+    }))).toEqual({ mode: 'strict' });
+
+    // Pass 1 at T1 + Pass 2 at T2 (currentTree), with Pass 1 ledger at T1.
+    expect(evaluateReviewRun(baseInput({
+      rows: [makeRow(1, T1), makeRow(2, T2)],
+      files: [p1Ledger],
+    }))).toEqual({ mode: 'strict' });
+
+    // Pass 2 ledger rendered on T1 (carriedFromTree) while Pass 2 row logged at T2 (currentTree).
+    expect(evaluateReviewRun(baseInput({
+      rows: [makeRow(1, T1), makeRow(2, T2)],
+      files: [p1Ledger, p2LedgerCarried],
+    }))).toEqual({ mode: 'strict' });
+
+    // Pass 1 ledger at T1 + p1-voices ledger at T2 with Pass 1 row bound to T1 during active carry.
+    expect(evaluateReviewRun(baseInput({
+      summary: baseSummary({ passes: 1 }),
+      rows: [makeRow(1, T1)],
+      files: [p1Ledger, p1VoicesCurrent],
+    }))).toEqual({ mode: 'strict' });
+
+    // Earlier Pass 1 at T0 (before a code fix) + carried Pass 2 at T2 (with p2 ledger at T1) passes when Pass 1 ledger matches T0.
+    const priorRunDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gstack-carry-prior-'));
+    tempDirs.push(priorRunDir);
+    const p1T0Ledger = makeLedger(priorRunDir, 'p1', T0);
+    const p2T1Ledger = makeLedger(priorRunDir, 'p2', T1);
+    expect(evaluateReviewRun(baseInput({
+      rows: [makeRow(1, T0, { converged: false }), makeRow(2, T2)],
+      files: [p1T0Ledger, p2T1Ledger],
+    }))).toEqual({ mode: 'strict' });
+
+    // Open-blocker summary during active carry accepts incomplete state bound cleanly to currentTree or carriedFromTree.
+    for (const openTree of [T2, T1]) {
+      expect(evaluateReviewRun(baseInput({
+        summary: baseSummary({ blocking_found: 1, open: ['worker.ts:1:check'] }),
+        rows: [makeRow(1, T1), makeRow(2, openTree, { converged: false, review_binding: { state: 'incomplete', start_wtree: openTree, end_wtree: openTree } })],
+      }))).toEqual({ mode: 'strict' });
+    }
+  });
+
+  test('fails closed on third trees, split-tree rows, absent or invalid carriedFromTree, missing currentTree, and tampered ledgers', () => {
+    const runDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gstack-carry-neg-'));
+    tempDirs.push(runDir);
+    const p2T3 = makeLedger(runDir, 'p2', T3);
+
+    // 1. Third stale/mutated tree matching neither currentTree (T2) nor carriedFromTree (T1).
+    expect(evaluateReviewRun(baseInput({ rows: [makeRow(1, T1), makeRow(2, T3)] }))).toEqual({ refusal: 'REVIEW_TREE_MISMATCH' });
+
+    // 2. Single row straddling carriedFromTree and currentTree across binding/row fields must fail closed.
+    const splitCases = [
+      makeRow(2, T2, { review_binding: { state: 'verified', start_wtree: T1, end_wtree: T2 } }),
+      makeRow(2, T2, { review_binding: { state: 'verified', start_wtree: T2, end_wtree: T1 } }),
+      makeRow(2, T2, { tree: T1 }),
+      makeRow(2, T2, { wtree: T1 }),
+    ];
+    for (const badRow of splitCases) {
+      expect(evaluateReviewRun(baseInput({ rows: [makeRow(1, T1), badRow] }))).toEqual({ refusal: 'REVIEW_TREE_MISMATCH' });
+    }
+
+    // 3. Non-carried tree mismatch (carriedFromTree absent) refuses mismatched row AND mismatched ledger.
+    expect(evaluateReviewRun(baseInput({
+      carriedFromTree: undefined,
+      rows: [makeRow(1, T1)],
+      summary: baseSummary({ passes: 1 }),
+    }))).toEqual({ refusal: 'REVIEW_TREE_MISMATCH' });
+    const noCarryDir = path.join(runDir, 'no-carry');
+    const p2T1NoCarry = makeLedger(noCarryDir, 'p2', T1);
+    expect(evaluateReviewRun(baseInput({
+      carriedFromTree: undefined,
+      rows: [makeRow(1, T1), makeRow(2, T2)],
+      files: [p2T1NoCarry],
+    }))).toEqual({ refusal: 'REVIEW_TREE_MISMATCH' });
+
+    // 4. Invalid carriedFromTree fails closed even if Pass 2 matches currentTree OR matches the forged string.
+    for (const badCarry of ['', '   ', 'not-a-sha', T1.slice(0, 12), `${T1} ${ROOT}`]) {
+      expect(evaluateReviewRun(baseInput({ carriedFromTree: badCarry }))).toEqual({ refusal: 'REVIEW_TREE_MISMATCH' });
+      expect(evaluateReviewRun(baseInput({ carriedFromTree: badCarry, rows: [makeRow(1, T1), makeRow(2, badCarry)] }))).toEqual({ refusal: 'REVIEW_TREE_MISMATCH' });
+    }
+
+    // 5. Missing or malformed summary.review_tree fails closed even with a valid carriedFromTree.
+    for (const badCurrent of [undefined, null, '', 'not-a-sha'] as const) {
+      expect(evaluateReviewRun(baseInput({
+        summary: baseSummary({ review_tree: badCurrent }),
+      }))).toEqual({ refusal: 'REVIEW_TREE_MISMATCH' });
+    }
+
+    // 6. Ledger event bound to a third tree T3 fails closed during an active T1 -> T2 carry.
+    expect(evaluateReviewRun(baseInput({ files: [p2T3] }))).toEqual({ refusal: 'REVIEW_TREE_MISMATCH' });
+
+    // 7. Ledger output whose reported_tree disagrees with rendered tree fails closed even when both are in {T1, T2}.
+    const p2BadDir = path.join(runDir, 'bad-report-run');
+    const p2BadFile = makeLedger(p2BadDir, 'p2', T1, T2);
+    expect(evaluateReviewRun(baseInput({ files: [p2BadFile] }))).toEqual({ refusal: 'REVIEW_TREE_MISMATCH' });
+
+    // 8. Earlier pass (Pass 1 at T0 before a code fix) tampered to T1 or T2 fails closed during T1 -> T2 carry.
+    const tamperRun = path.join(runDir, 'tamper-p1');
+    const tamperedP1 = makeLedger(tamperRun, 'p1', T1);
+    const legitP2 = makeLedger(tamperRun, 'p2', T1);
+    expect(evaluateReviewRun(baseInput({
+      rows: [makeRow(1, T0), makeRow(2, T2)],
+      files: [tamperedP1, legitP2],
+    }))).toEqual({ refusal: 'REVIEW_TREE_MISMATCH' });
+
+    // 9. Unverified or incomplete Pass 2 row fails closed with REVIEW_SUBSTANTIVE_MISSING even during active carry.
+    expect(evaluateReviewRun(baseInput({
+      rows: [makeRow(1, T1), makeRow(2, T2, { review_binding: { state: 'changed', start_wtree: T2, end_wtree: T2 } })],
+    }))).toEqual({ refusal: 'REVIEW_SUBSTANTIVE_MISSING' });
+  });
 });

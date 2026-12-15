@@ -4,6 +4,7 @@ import { spawnSync } from './spawn-sync';
 import { createHash } from 'node:crypto';
 import { locate, readRecord } from './approval-record';
 import { readJsonl } from './headless-artifacts';
+import { promptHash } from './review-brief-check';
 import { rank, readLedger, verify } from './review-ledger';
 import { REVIEW_SCOPE_POLICIES, rowTime, type ReviewLoopSummary } from './review-scope';
 import { isWorkdirClean } from './review-stages-validate';
@@ -96,10 +97,13 @@ function isRealInside(target: string, rootReal: string): string | null {
   const resolved = fs.realpathSync(target);
   const rel = path.relative(rootReal, resolved);
   if (rel.startsWith('..') || path.isAbsolute(rel)) return null;
-  let cur = rootReal;
-  for (const seg of rel ? rel.split(path.sep) : []) {
-    cur = path.join(cur, seg);
+  let cur = path.resolve(target);
+  while (true) {
     if (fs.lstatSync(cur).isSymbolicLink()) return null;
+    if (fs.realpathSync(cur) === rootReal) break;
+    const parent = path.dirname(cur);
+    if (parent === cur) return null;
+    cur = parent;
   }
   return resolved;
 }
@@ -116,33 +120,61 @@ interface RunInput {
   allowLegacy: boolean;
   reviewedTree?: string;
   citationVerified?: boolean;
+  carriedFromTree?: string;
 }
 
-function bindingProblem(row: Row, tree: string, allowOpen = false) {
+const TREE_SHA = /^[0-9a-f]{40,64}$/;
+function parseTreeSha(value: unknown): string {
+  if (typeof value !== 'string') return '';
+  const sha = value.trim().split(/\s+/)[0] ?? '';
+  return TREE_SHA.test(sha) ? sha : '';
+}
+
+function bindingProblem(row: Row, tree: string | readonly string[], allowOpen = false) {
   const b = row.review_binding;
   if (row.completed !== true) return missing;
   if (!allowOpen && (row.converged !== true || b?.state !== 'verified')) return missing;
   if (allowOpen && b?.state !== 'verified' && b?.state !== 'incomplete') return missing;
-  if (!tree || b?.start_wtree !== tree || b?.end_wtree !== tree) return mismatch;
-  if (!allowOpen && (row.tree !== tree || row.wtree !== tree)) return mismatch;
-  if (allowOpen && row.tree && row.tree !== tree) return mismatch;
+  const trees = (typeof tree === 'string' ? [tree] : tree).filter(t => TREE_SHA.test(t));
+  if (!trees.length) return mismatch;
+  const boundTo = (t: string) =>
+    b?.start_wtree === t &&
+    b?.end_wtree === t &&
+    (!allowOpen ? (row.tree === t && row.wtree === t) : (!row.tree || row.tree === t));
+  if (!trees.some(boundTo)) return mismatch;
 }
 
 function hasJudgedBlockers(judgedFile: string): boolean {
   const read = readJsonl(judgedFile);
   if (read.errors.length) return true;
-  return read.rows.some(j => !j.duplicate_of && (rank(j.severity) ?? 0) >= 4);
+  const byId = new Map<string, Row>();
+  for (const j of read.rows) {
+    if (!j || typeof j !== 'object' || typeof j.id !== 'string' || !j.id) return true;
+    byId.set(j.id, j);
+  }
+  return read.rows.some(j => {
+    const r = rank(j.severity);
+    if (r === null || r >= 4 || j.blocking === true) return true;
+    if (j.duplicate_of !== undefined && j.duplicate_of !== null) {
+      if (typeof j.duplicate_of !== 'string') return true;
+      const target = byId.get(j.duplicate_of);
+      return !target || Boolean(target.duplicate_of) || j.duplicate_of === j.id || (rank(target.severity) ?? 4) >= 4 || target.blocking === true;
+    }
+    return false;
+  });
 }
+
+const PASS_BEARING_EVENTS = new Set(['rendered', 'fetch-sweep', 'quarantined', 'stage-resumed', 'blocked']);
 
 function verifyLegacyLedger(
   ledgerPath: string,
   dirReal: string,
-  pass: string,
   base: string,
   mergeBase: string,
   expectedTree: string,
   sinceMs: number,
   now: number,
+  allowVoicesJudge: boolean,
 ): { ok: true; payload: [string, string]; outputs: Set<string>; planned: string[] } | { ok: false; code: string } {
   const ledger = isRealInside(ledgerPath, dirReal);
   if (!ledger) return { ok: false, code: ambiguous };
@@ -150,7 +182,9 @@ function verifyLegacyLedger(
   const manifest = isRealInside(path.join(folder, 'pass-manifest.json'), dirReal);
   if (!manifest) return { ok: false, code: ambiguous };
   const m = JSON.parse(fs.readFileSync(manifest, 'utf8'));
-  if (m.pass !== pass || !m.ledger || !m.out || fs.realpathSync(m.ledger) !== ledger || fs.realpathSync(m.out) !== folder ||
+  const manifestPass = typeof m.pass === 'string' && m.pass.trim().length > 0 && m.pass === m.pass.trim() ? m.pass : null;
+  if (!manifestPass || typeof m.ledger !== 'string' || typeof m.out !== 'string' ||
+      isRealInside(m.ledger, dirReal) !== ledger || isRealInside(m.out, dirReal) !== folder ||
       m.diff_base !== mergeBase || m.base?.replace(/^origin\//, '') !== base.replace(/^origin\//, '') ||
       !Array.isArray(m.readers) || m.readers.some((r: Row) => r.diff_base && r.diff_base !== mergeBase)) {
     return { ok: false, code: ambiguous };
@@ -159,14 +193,15 @@ function verifyLegacyLedger(
   if (!v.clean || !v.briefs || v.voided || v.unavailable || v.cancelled || v.blocked.length) return { ok: false, code: incomplete };
   let last = sinceMs;
   const outputs = new Set<string>();
-  let judges = 0;
+  const judgedFiles: string[] = [];
   const expectedJudged = isRealInside(path.join(folder, 'judged.jsonl'), folder);
   if (!expectedJudged) return { ok: false, code: incomplete };
+  const expectedJudgedVoices = allowVoicesJudge ? isRealInside(path.join(folder, 'judged-voices.jsonl'), folder) : null;
   for (const event of readLedger(ledger)) {
     const at = Date.parse(String(event.at));
     if (!Number.isFinite(at) || at < last || at > now + 5_000) return { ok: false, code: ambiguous };
     last = at;
-    if (event.event === 'rendered' && event.pass !== pass) return { ok: false, code: ambiguous };
+    if ((PASS_BEARING_EVENTS.has(event.event) || event.pass !== undefined) && event.pass !== manifestPass) return { ok: false, code: ambiguous };
     if (event.event === 'rendered' || event.event === 'output') {
       if (event.tree !== expectedTree) return { ok: false, code: mismatch };
     }
@@ -175,15 +210,25 @@ function verifyLegacyLedger(
       if (outputs.has(String(event.reader))) return { ok: false, code: ambiguous };
       outputs.add(String(event.reader));
     }
-    if (event.event === 'judge') {
-      if (!event.ok || typeof event.judged !== 'string' || fs.realpathSync(event.judged) !== expectedJudged) return { ok: false, code: incomplete };
-      judges++;
-    }
     for (const name of [event.file, event.merged, event.judged]) {
       if (typeof name === 'string' && !isRealInside(name, folder)) return { ok: false, code: ambiguous };
     }
+    if (event.event === 'judge') {
+      if (event.ok !== true || typeof event.judged !== 'string') return { ok: false, code: incomplete };
+      const resolvedJudged = isRealInside(event.judged, folder);
+      if (!resolvedJudged) return { ok: false, code: ambiguous };
+      if (typeof event.judged_sha256 !== 'string' || promptHash(fs.readFileSync(resolvedJudged, 'utf8')) !== event.judged_sha256) {
+        return { ok: false, code: ambiguous };
+      }
+      if (hasJudgedBlockers(resolvedJudged)) return { ok: false, code: omitted };
+      judgedFiles.push(resolvedJudged);
+    }
   }
-  if (judges !== 1 || outputs.size !== v.briefs) return { ok: false, code: incomplete };
+  const singleJudge = judgedFiles.length === 1 && judgedFiles[0] === expectedJudged;
+  const combinedJudge = judgedFiles.length === 2 && expectedJudgedVoices !== null &&
+    judgedFiles[0] === expectedJudged && judgedFiles[1] === expectedJudgedVoices;
+  if (!singleJudge && !combinedJudge) return { ok: false, code: judgedFiles.length === 0 ? incomplete : ambiguous };
+  if (outputs.size !== v.briefs) return { ok: false, code: incomplete };
   const planned = m.readers.filter((r: Row) => !r.prompt_file && !r.quarantined && !r.superseded_by).map((r: Row) => String(r.reader));
   return { ok: true, payload: [fs.readFileSync(ledger, 'utf8'), JSON.stringify(m)], outputs, planned };
 }
@@ -230,7 +275,7 @@ function proveLegacy(input: RunInput, row: Row) {
   const allOutputs = new Set<string>();
   const allPlanned = new Set<string>();
   for (const file of files) {
-    const checked = verifyLegacyLedger(file, dir, pass, base, mergeBase, expectedCheckoutTree, sinceMs, now);
+    const checked = verifyLegacyLedger(file, dir, base, mergeBase, expectedCheckoutTree, sinceMs, now, expected.length === 1);
     if (!checked.ok) return checked.code;
     evidence.push(...checked.payload);
     for (const r of checked.outputs) allOutputs.add(r);
@@ -285,9 +330,19 @@ export function evaluateReviewRun(input: RunInput) {
     const latest = Math.max(...passes.map(p => p.pass));
     const final = passes.filter(p => p.pass === latest);
     if (final.length !== 1) return { refusal: ambiguous };
-    const tree = summary.review_tree?.split(' ')[0] ?? '';
-    const gap = bindingProblem(final[0]!, tree, Boolean(summary.open?.length));
+    const currentTree = parseTreeSha(summary.review_tree);
+    const hasCarry = input.carriedFromTree !== undefined;
+    const carriedTree = hasCarry && typeof input.carriedFromTree === 'string' && TREE_SHA.test(input.carriedFromTree)
+      ? input.carriedFromTree
+      : '';
+    const allowedTrees = !currentTree || (hasCarry && !carriedTree)
+      ? []
+      : carriedTree && carriedTree !== currentTree
+        ? [currentTree, carriedTree]
+        : [currentTree];
+    const gap = bindingProblem(final[0]!, allowedTrees, Boolean(summary.open?.length));
     if (gap) return { refusal: gap };
+    const carriedPair = allowedTrees.length === 2 ? new Set(allowedTrees) : null;
     const voidedDirs = new Set((summary.voided ?? []).map(v => /^pass ([^:]+):/.exec(v)?.[1]).filter((s): s is string => !!s));
     for (const file of input.files) {
       const dirName = path.basename(path.dirname(path.resolve(file)));
@@ -299,7 +354,11 @@ export function evaluateReviewRun(input: RunInput) {
       const rowTree = matching[0]!.review_binding?.start_wtree;
       for (const e of readLedger(file)) {
         if (e.event !== 'rendered' && e.event !== 'output') continue;
-        if (!rowTree || String(e.tree).split(' ')[0] !== rowTree || (e.event === 'output' && e.reported_tree !== e.tree)) return { refusal: mismatch };
+        const eventTree = parseTreeSha(e.tree);
+        const treeOk = typeof rowTree === 'string' && TREE_SHA.test(rowTree) && !!eventTree && (
+          eventTree === rowTree || (!!carriedPair && carriedPair.has(rowTree) && carriedPair.has(eventTree))
+        );
+        if (!treeOk || (e.event === 'output' && e.reported_tree !== e.tree)) return { refusal: mismatch };
       }
     }
   }

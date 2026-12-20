@@ -10,6 +10,7 @@ Lazy reference for `/review`. Load when calibrating borderline blocking calls, d
   - Data loss, trust-boundary violation, or uncapped spend.
   - Silent safety or upgrade-gate skips: silently skipping, weakening, or failing open past a safety, confirmation, preflight, version/upgrade, or integrity check.
   - Broken CLI flag, argument, or exit-code contracts: ignoring/misparsing documented flags, breaking argument semantics, or returning `0`/wrong exit code on failure.
+- **Hard-block vs ship with known issues (`docs/review-policy.md`):** hard-block credible catastrophic/one-way harms (data loss, intrusion, privacy/authority breach, or enabling them — even if rare), unreadable/tampered evidence, protected-gate failure, or reopened real harms. For ordinary reversible non-security behavior bugs, weigh impact, frequency, detectability, rollback, and delay vs `main`, record follow-up, and ship with known issues; severity words alone never veto release when recorded as an authorized nonblocking note (`blocking: false`, `action: "noted"`, kept visible in `findings` and `nonblocking_notes`).
 - **Read-only sandbox:** mechanically code-traced bugs stay `CRITICAL` even when tests cannot run; drop or downgrade only unverified hypotheses.
 
 ## 4-Gate Evidence Bar & Self-Verification
@@ -34,6 +35,12 @@ Structured JSON output fields (emit in the advisory/continuation summary only �
 - `stop_or_escalate_reason`: `null` unless `continue_repair == "no"` for halt/rescope or escalating on `block_unsafe`/`abstain`, else concise reason
 
 **Strictly advisory:** This structured judgment carries **NO autonomous ship authority** and **NO autonomous stop authority**. Independent exact-head checks, CI, review-plan stop gates, and explicit human holds remain binding.
+
+### Advisory Convergence & Rethink Guidance
+
+As fixes converge, narrow rechecks to the fix and affected behavior. If the same root cause recurs AND fixes keep adding exceptions (often visible by rounds 4–6), stop patching: trace the failing cases and simplify or replace the design while keeping regression tests. Past ten, challenge the design unless concrete risks are shrinking; a count alone never forces another review, rewrite, or merge.
+
+Applies across pre-PR and PR review passes without adding any round counter, ledger, form, hard stop, or safety waiver; required coverage, CI, genuine safety blockers, and ship authority stay intact.
 
 ## Executable helper
 

@@ -223,7 +223,7 @@ Use this host's installation, never the product tree. If missing or unreadable, 
 QA's `sections/...` and `templates/...` paths resolve from installed QA SKILL.md, not caller/product.
 
 Apply both checklist passes in order and classify symmetrically across Pass 1 and Pass 2. Respect suppressions.
-Any verified concrete behavioral defect with an on-disk `path:line`, concrete reachable trigger, and concrete failure mechanism (wrong output/return value, crash/unhandled error, race/TOCTOU, data/state corruption or loss, skipped auth/guard/validation/safety check, resource/process leak, broken API/CLI contract, or silent regression) MUST be `CRITICAL` — never downgrade a verified behavioral bug to `INFORMATIONAL` out of caution.
+Credible catastrophic or one-way defects with an on-disk `path:line`, concrete reachable trigger, and concrete failure mechanism (data/state corruption or loss, intrusion, security/privacy/authority breach, skipped auth/guard/validation/safety check, broken tests/install/invariants, crash/unhandled production outage, race/TOCTOU corrupting state, resource/process leak threatening availability, or broken API/CLI contract) ALWAYS hard-block shipment as `CRITICAL`. For bounded reversible non-security behavior bugs (such as isolated wrong output with a clean rollback), weigh impact, frequency, detectability, rollback, and delay vs `main`, record follow-up, and ship with known issues instead of imposing a release veto — severity words alone never block release when recorded as an authorized nonblocking note (`blocking: false`, `action: "noted"`).
 `INFORMATIONAL` covers lower-impact real defects, 5–6 medium-confidence code-traced caveats, docs/comment polish, and advisory simplification (never earns another pass); drop pure style/naming nits and unanchored guesses. Never mark speculative "consider adding", style nits, or unanchored claims `CRITICAL`, and run `gstack-review-precision gate` whenever `CRITICAL >= 1` (JSONL fields: `path`, `line`, `severity`, `summary`, `quote`, `trigger`, `executionTrace`, `caller_guard_checked: true`, `confidence`). `NO FINDINGS` is a complete result from any reviewer. Asking for a block or discretionary recheck requires explaining concretely (1) what can break for whom, (2) how this change causes it, and (3) evidence (test or code path) — or what specific unresolved risk the next check settles; speculation, duplicates, and preferences do not block or trigger automatic restarts.
 
 **Non-blocking Simplification Lens (`INFORMATIONAL`, `advisory:true` — never `CRITICAL`, note-only in Fix-First):**
@@ -273,7 +273,7 @@ Verify evidence first, then score every finding (1-10) and apply its display rul
 | 7-8 | High-confidence pattern match; very likely correct. | Show normally |
 | 5-6 | Moderate; could be a false positive. | Show with caveat: "Medium confidence, verify this is actually an issue" |
 | 3-4 | Suspicious but may be fine. | Suppress from main report. Include in appendix only. |
-| 1-2 | Speculation. | Only report a suspected release-blocking catastrophe (widespread data loss, total outage or system-wide failure); label it CRITICAL and explicitly speculative. |
+| 1-2 | Speculation. | Suppress. If a catastrophic risk is suspected, read the code and verify a reachable path first before reporting. |
 
 **Finding format:**
 

@@ -4956,7 +4956,7 @@ of `arms:`, `inputs:`, `prompt:`, `panel:`, `report:`, `masking:`, `install:`
 or `audit:` (or says `none` for one of the last three), lists an arm that
 is not a `<model>#no-gstack` Arms line, or leaves a model in the comparison
 without its own no-gstack arm. Arms match on whole identities, so
-`claude-opus-5#no-gstack` does not cover `claude-opus-5-5`.
+`claude-opus-5#no-gstack` does not cover `claude-opus-5-6`.
 
 **Fix.** Add one `<model>#no-gstack` line per model under `## Arms`, list them
 on the `arms:` line, and fill the other keys: the same inputs, a plain
@@ -5170,7 +5170,7 @@ each arm and run it. The rule is in
 twice, so two arms would share one set of pilot attempts.
 
 **Fix.** Give each arm its own identity: `<model>` or `<model>#<loadout>`, for
-example `claude-opus-5-5` and `claude-opus-5-5#no-gstack`. Nothing was
+example `claude-opus-5-6` and `claude-opus-5-6#no-gstack`. Nothing was
 reserved.
 
 <a id="eval-price-missing"></a>
@@ -5653,6 +5653,13 @@ These codes come from `scripts/ubicloud/ubi-runner.sh` (GST-1220). `RECOVERED`, 
 ### `UBI_ATTACH_UNKNOWN`
 
 **Meaning.** A rerun of `run` found a run record whose VM the Ubicloud API could not check (an answer other than 200 or 404), so it refused to start a second VM that would leave the first one billing. Nothing was created. **Fix.** Rerun once the API answers.
+
+<a id="review-records-missing"></a>
+### `REVIEW_RECORDS_MISSING`
+
+**Meaning.** Each machine keeps its own review log, and an empty log does not mean nothing was found. A receipt lists the reviews behind it. `gstack-ship-receipt write` refuses when a review the pull request's receipt lists isn't in this machine's log, or when no finished review is on record for a change that needs one. `gstack-ship-receipt verify`, `gstack-ship-queue ready`, `verify --pin` and `land` refuse such a receipt with the same explanation, and one from a version that didn't list its reviews. A docs-only change that needs no reviewer, or one the hosting service reviewed, needs none on record.
+
+**Fix.** Run `/gstack-ship` again on the machine where the reviews ran, or review the change again on this one. One complete, clean review of the exact commit here replaces the pull request's receipt, so the change isn't stuck when the first machine is gone; a review by one reader, of part of the change, or unfinished doesn't. For a change nobody reviewed because undoing it puts everything back, run `gstack-ship-receipt write` with `--not-reviewed "<how to undo it>"`: the receipt, `ready`, `verify` and `land` then say `NOT REVIEWED: can be undone`. That is refused once a review of the branch has started.
 
 <a id="receipt-review-incomplete"></a>
 ### `RECEIPT_REVIEW_INCOMPLETE`

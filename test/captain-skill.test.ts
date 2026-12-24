@@ -150,38 +150,38 @@ describe('/captain skill', () => {
     expect(triage).toContain('gh api user --jq .type');
   });
 
-  test('documents mid-build invalidated plan return and --full / interactive discussion boundaries', () => {
+  test('documents mid-build invalidated plan return, the one plan reader, and when an owner discussion comes first', () => {
     const doc = read('crew/docs/captain.md').replace(/\s+/g, ' ');
     for (const s of [
       'mid-build finding',
       'PHASE_NOT_AWAITING',
       'gstack-approvals add',
-      'When to escalate to `--full` or start with a discussion.',
-      'Plan: required (--full)',
+      'Who reads the plan.',
+      '`--full` (every phase, two voices each) and the single plan-review skills run only when a person asks for them',
+      'When to start with a discussion.',
       '/office-hours',
       '/plan-ceo-review',
-      'fresh `--out` directory with `--full`',
     ]) {
       expect(doc, s).toContain(s);
     }
     const crewFlat = read('captain/templates/CREW.md').replace(/\s+/g, ' ');
     expect(crewFlat).toContain("invalidates an approved plan's premise");
-    expect(crewFlat).toContain('escalating to `--full`');
+    expect(crewFlat).toContain('one top model from another family reads each plan once before the owner sees it');
     const unattended = read('docs/unattended.md').replace(/\s+/g, ' ');
-    expect(unattended).toContain('Picking `--kind feature`, `--full`, or an interactive discussion first.');
+    expect(unattended).toContain('talk it through with the owner first (`/office-hours`) before writing the plan');
   });
 
-  test('every copy of the plan-first exemptions names the two fix exemptions and the R65 no-review rule for other bug fixes', () => {
+  test('every copy of the plan-first exemptions names the two fix exemptions and that other bug fixes need no plan', () => {
     for (const rel of ['crew/docs/captain.md', 'captain/SKILL.md', 'captain/templates/CREW.md', 'capy/skill/gstack/SKILL.md']) {
       const text = read(rel).replace(/\s+/g, ' ');
       expect(text, rel).toMatch(/S1 emergenc(?:y|ies) \(a? ?broken install or upgrade, a? ?red main, a security bug\)/);
       expect(text, rel).toMatch(/already[- ]diagnosed,? (?:and )?audited problem list|problem list that was already diagnosed and audited/);
       expect(text, rel).toContain('--kind fix');
-      expect(text, rel).toContain('--kind feature');
+      expect(text, rel).not.toContain('--kind feature');
       expect(text, rel).not.toContain('one-round, eng-only plan');
     }
     expect(read('crew/docs/captain.md')).toContain('AUTOPLAN: not needed (bug fix; R65)');
-    expect(read('captain/templates/brief.md').replace(/\s+/g, ' ')).toContain('--kind feature');
+    expect(read('captain/templates/brief.md').replace(/\s+/g, ' ')).toContain('answer what the one model that reads the plan raises');
   });
 
   test('is generic: parameters, not one crew\'s codes, names or repository', () => {
@@ -232,6 +232,15 @@ describe('/captain skill', () => {
     for (const l of links) expect(fs.existsSync(path.resolve(ROOT, 'crew', 'docs', l)), l).toBe(true);
     for (const f of ['README.md', 'AGENTS.md', 'docs/skills.md', 'SKILL.md.tmpl', 'docs/PROJECT_STRUCTURE.md']) expect(read(f), f).toMatch(/\/captain\b/);
     expect(read('README.md')).toContain('crew/docs/captain.md');
+  });
+
+  test('the rule that paused work has an owner is in every file that ships it', () => {
+    const question = 'What useful work can still be done safely while you wait? If none, who will resume this task, and what event will trigger it?';
+    for (const f of ['crew/docs/captain.md', 'captain/SKILL.md', 'captain/templates/CREW.md']) expect(read(f).replace(/\s+/g, ' '), f).toContain(question);
+    const orphaned = read('crew/docs/captain.md').split('## No orphaned work')[1]!.split('\n## ')[0]!;
+    expect(orphaned).toContain('- **Every approved step has a live owner.**');
+    expect(orphaned).toContain('- **A step closes only when it is delivered, handed back or dropped by the owner.**');
+    expect(read('captain/templates/report.md')).toMatch(/^Open work: <none \| each approved step, /m);
   });
 
   // Value: protects=external PR intake policy consistency so no maintainer doc, PR template, CREW template, or /captain skill still permits direct-merging external docs-only PRs or fetching external fork refs;

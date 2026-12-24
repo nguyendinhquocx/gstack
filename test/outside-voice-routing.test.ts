@@ -77,7 +77,7 @@ describe('outside-review host and model matrix', () => {
 });
 
 describe('generated automatic review coverage', () => {
-  const skills = ['office-hours', 'plan-ceo-review', 'plan-eng-review', 'plan-devex-review', 'plan-design-review', 'design-review', 'design-consultation', 'review', 'ship', 'document-release', 'autoplan', 'spec'];
+  const skills = ['office-hours', 'plan-ceo-review', 'plan-eng-review', 'plan-devex-review', 'plan-design-review', 'design-review', 'design-consultation', 'review', 'ship', 'document-release', 'spec'];
   for (const skill of skills) {
     test(`Codex /${skill} invokes Claude Code, including lazy sections`, () => {
       const host = ALL_HOST_CONFIGS.find(h => h.name === 'codex')!;
@@ -138,8 +138,8 @@ for (const host of ['claude', 'codex'] as const) {
     try {
       const dir = installOutsideReviewFixture(output, host, repo, ROOT);
       const text = readFileSync(join(dir, 'SKILL.md'), 'utf8');
-      expect(text).toContain('Step 0: Detect platform and base branch');
-      expect(text).toContain('Step 3: Get the diff');
+      expect(text).toContain('Step 1: Find the diff');
+      expect(text).toContain('Step 3: Review it');
       expect(text).toContain('Step 4.8: Outside voice');
       expect(text).toContain(host === 'codex' ? 'gstack-claude-code' : 'gstack-outside-voice" run --runner codex-cli');
       expect(text).not.toContain('## Preamble (run first)');

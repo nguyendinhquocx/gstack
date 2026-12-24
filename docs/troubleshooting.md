@@ -185,8 +185,8 @@ when the installer skipped it (`SKIP browser (lazy; ...)`).
 
 **Meaning.** The Bun on `PATH` is absent, below gstack's security floor
 (1.3.3: older Bun ignores the no-autoload compile flags, see
-[bun-too-old](#bun-too-old)) or below the supported minimum (1.4.2, the CI pin
-and `engines.bun`). The dashboard (`gstack-doctor` without `--check`) warns on
+[bun-too-old](#bun-too-old)) or below the supported minimum (1.4.2,
+`engines.bun`). The dashboard (`gstack-doctor` without `--check`) warns on
 an untested version; `--check` fails it, because a gate run on an untested
 runtime is the incident this check exists for. The default Capy cloud image
 ships 1.3.14, so a fresh Capy machine fails here until the installer upgrades
@@ -664,7 +664,7 @@ Use /browse from gstack for all web browsing. Never use mcp__claude-in-chrome__*
 **Meaning.** Bun older than 1.3.3 silently ignores the build flags that stop
 gstack's compiled tools from reading a project's `.env`, so setup refuses it
 before writing anything. The same link appears on two warnings that do not stop
-setup: `warning: gstack is tested on Bun 1.4.2 (CI pin); found <version>` (1.3.3
+setup: `warning: gstack is tested on Bun 1.4.2 or newer; found <version>` (1.3.3
 up to 1.4.2 works but is untested) and `warning: could not read the Bun version
 (...)` (setup continued; check `bun --version`).
 
@@ -947,7 +947,7 @@ Bun first.
 **On Windows (Git Bash), from 1.91.31: a false positive.** If every
 TypeScript hook fails with `bun could not bundle the TypeScript entry` (the
 question-log, question-preference, auq-error-fallback and timeline-stop hooks,
-`/autoplan`'s publication hook and `/plan-ceo-review`'s mode-handoff hook),
+`/plan-ceo-review`'s mode-handoff hook),
 your hooks are fine. Git Bash handed Bun its paths as `C:/…` while the checker
 looked them up as `/c/…` (#3088, #3100); the checker on main reads both
 spellings. The same Git Bash spelling made `/gstack-upgrade` stop with
@@ -1366,6 +1366,20 @@ sure nothing uses it.
 **Meaning.** First use copies your logins from `~/.gstack/chromium-profile`
 when no browser is using it; otherwise it starts fresh and prints how to import.
 `browse profiles` lists them, `browse profiles prune --days 30` removes idle ones.
+
+<a id="browse-profile-not-used"></a>
+### `[browse] This folder already had a browser profile that isn't on gstack's list ...`
+
+**Meaning.** Browse opens only profiles it made here (listed in
+`~/.gstack/browse-profiles.json`). This one isn't listed, so browse renamed it
+and started a new one. Nothing was deleted. You see this when the profile came
+with the folder, after you move or rename a project, and once per project after
+an update if you use `BROWSE_EXTENSIONS_DIR`, whose profiles weren't listed
+before.
+
+**Fix.** If the profile is yours, close the browser, delete the new
+`chromium-profile` and rename the old one back, as the message says. Otherwise
+delete the renamed folder.
 
 <a id="browse-blocked-address"></a>
 ### `Blocked: <host> is a cloud metadata or link-local address` / `... resolves to a cloud metadata or link-local address`
@@ -1853,8 +1867,8 @@ runs `gstack-gate-diff` or `gstack-diff-scope`.
 
 **Meaning.** On Codex, Factory, OpenCode, Cursor, Copilot and Kiro every bash
 block finds gstack on its own: an exported `GSTACK_ROOT` (with `bin/` and
-`lib/`), then a repo-local install, then the host's global install
-(`$CODEX_HOME/skills/gstack` on Codex). None existed. A skill installed for one
+`lib/`), then the host's global install (`$CODEX_HOME/skills/gstack` on Codex),
+then, only without one, a repo-local install. None existed. A skill installed for one
 folder (Hermes, or the Codex install `./setup` writes) is the exception for its
 first block: that block runs the folder's own `bin/gstack-skill-start` and
 ignores an exported `GSTACK_ROOT`. When the folder is missing, the block prints
@@ -2684,8 +2698,7 @@ cannot repair it.
 until every reviewer in it has returned and its row is logged. If the mid-pass change was
 your own fix to that pass's findings, log the pass with `"converged":false` and the fix
 as `"action":"fixed"`. `gstack-review-plan` then picks the repeat, never a fix-check since GST-3562: a fix
-after round 1 gets a full round 2 on the range, and past two rounds the branch dispatch
-gate stops with `PR_ROUND_CAP` for Captain/owner disposition. Step 11.5 binds that pass's record. Rerun Step 11's native pass on the same frozen tree.
+gets a full pass on the range. Step 11.5 binds that pass's record. Rerun Step 11's native pass on the same frozen tree.
 
 **Expected result.** `gstack-review-read` shows both records at one tree with
 `review_freshness` `CURRENT`, and Step 11.5 continues to Step 12.
@@ -3283,7 +3296,7 @@ line comment or the end of the line; anything else (`+`, `.replace(...)`, a
 second literal, a block comment) may join it to more text, so it blocks
 (#4909). A bare URL in a `.env` or YAML file ends at the line break. An exempt URL is still reported, as the LOW finding
 `creds.basic_auth_url_reserved_host`, so output that gstack masks finding by
-finding (telemetry error text, published PR text) keeps masking it; LOW
+finding (published PR text) keeps masking it; LOW
 findings never block a push or pregate.
 
 **Fix.** Put fake credentials in fixtures on a reserved host, for example
@@ -3938,8 +3951,9 @@ template, a doc, this file) it is a report: run it, read it, keep your em dashes
 <a id="prose-lint-found"></a>
 ### `PROSE_LINT_FOUND`
 
-**Meaning.** A gated run (`--gate`) found at least one tell in the text it was
-given. Each `PROSE: <file>:<line> <rule> "<match>" (<hint>)` line above the
+**Meaning.** A run with `--gate` found at least one tell in the text it was
+given. gstack itself never passes `--gate`: /gstack-ship and the quality-gate
+workflow print the same `PROSE:` lines as warnings and carry on. Each `PROSE: <file>:<line> <rule> "<match>" (<hint>)` line above the
 trailer names the rule and what to write instead; `PROSE_LINT: found=<n>` counts
 them. With `--unreleased` only the `## [Unreleased]` block was read; with
 `--base <ref>` only the lines the working tree added since the merge base; with
@@ -3961,22 +3975,22 @@ These codes come from `bin/gstack-plain-title`, which /gstack-ship, gstack-post 
 <a id="plain-title-refused"></a>
 ### `PLAIN_TITLE: PLAIN_TITLE_REFUSED <kind> "<match>" — …`
 
-**Meaning.** The front of the PR title (everything before one optional trailing group of references such as `(GST-1713)` or `(#4122)`) holds a tracker code, a word from the policy's `terms` list, or a `word(scope):` prefix. Exit 1; gstack-post posts nothing, and the CI check fails. **Fix.** Rewrite the title as a plain sentence about what changed for someone using the project, for example "Stop gstack from hitting GitHub's rate limit while it waits on PRs (GST-1713)". Editing the title reruns the CI check.
+**Meaning.** The front of the PR title (everything before one optional trailing group of references such as `(GST-1713)` or `(#4122)`) holds a tracker code, a word from the policy's `terms` list, or a `word(scope):` prefix. It is a warning: gstack-post still posts, and the CI check passes and shows it. Only `gstack-plain-title check --mode refuse` exits 1. **Fix.** Rewrite the title as a plain sentence about what changed for someone using the project, for example "Stop gstack from hitting GitHub's rate limit while it waits on PRs (GST-1713)". Editing the title reruns the CI check.
 
 <a id="plain-branch-refused"></a>
 ### `PLAIN_TITLE: PLAIN_BRANCH_REFUSED <kind> "<match>" — …`
 
-**Meaning.** The branch name holds a tracker code or a listed word before its last segment. Hyphens and underscores count as spaces, one tracker code at the very end is fine (`capy/github-rate-limit-gst-1713`), and branches gstack generates (`release/`, `wave/`, `gstack-land-repair/`) are exempt. /gstack-ship refuses it before the first push; CI only warns, since a pushed branch cannot be renamed in place. **Fix.** Name the next branch in plain words; for this one, open a new branch only if the PR has not been pushed yet.
+**Meaning.** The branch name holds a tracker code or a listed word before its last segment. Hyphens and underscores count as spaces, one tracker code at the very end is fine (`capy/github-rate-limit-gst-1713`), and branches gstack generates (`release/`, `wave/`, `gstack-land-repair/`) are exempt. /gstack-ship prints a `BRANCH: warning` line before the first push and pushes it as named; CI warns too. **Fix.** Name the next branch in plain words; for this one, open a new branch only if the PR has not been pushed yet.
 
 <a id="plain-opening-refused"></a>
 ### `PLAIN_TITLE: PLAIN_OPENING_REFUSED <kind> "<match>" — …`
 
-**Meaning.** The readable part of the PR body (everything above the `<!-- gstack:agent-notes -->` marker) does not start with a plain paragraph: it starts with a heading, code block, list, table, HTML or image, or names a tracker code or listed word. /gstack-ship refuses it, and so does CI in a repository with a policy for PRs created on or after its `body_since` date. **Fix.** Start the body with up to three plain lines: what changed for a user, why, and anything the reader has to do. Move codes and records into the Agent notes section at the end.
+**Meaning.** The readable part of the PR body (everything above the `<!-- gstack:agent-notes -->` marker) does not start with a plain paragraph: it starts with a heading, code block, list, table, HTML or image, or names a tracker code or listed word. /gstack-ship, gstack-post and the CI check show it as a warning. **Fix.** Start the body with up to three plain lines: what changed for a user, why, and anything the reader has to do. Move codes and records into the Agent notes section at the end.
 
 <a id="plain-body-refused"></a>
 ### `PLAIN_BODY: PLAIN_BODY_REFUSED <kind> "<match>" — …`
 
-**Meaning.** The PR body, folded the way gstack-post posts it, breaks the plain shape (docs/writing-prs.md). `visible-lines`: more than three lines or 600 characters show before the first fold. `unfolded`: text sits outside a fold between the first fold and the Agent notes section, or a `## ` heading is left open that `unfolded_headings` in `.gstack/plain-titles.json` does not list (a `<!-- gstack-post: keep-unfolded -->` line keeps a section open only where there is no such file). `term`: a listed word appears above the Agent notes section (code spans, code blocks, links and quotes are skipped). `receipt-placement`: the /gstack-ship receipt sits outside the Agent notes section, or text follows that section. gstack-post exits 4 and posts nothing, and the Plain title CI check fails, in a repository with `.gstack/plain-titles.json` and for a PR created on or after its `body_since` date; everywhere else, and for comments, these are warnings. **Fix.** Rewrite the body file the way the line says: up to three plain lines first, every other section under a `## ` heading (gstack-post folds it; `gstack-post fold --body-file F` shows the result without posting), and records in the Agent notes section. A section another check needs open goes in `unfolded_headings` (docs/writing-prs.md#sections-kept-open). Then post it again; an edited body reruns the CI check.
+**Meaning.** The PR body, folded the way gstack-post posts it, breaks the plain shape (docs/writing-prs.md). `visible-lines`: more than three lines or 600 characters show before the first fold. `unfolded`: text sits outside a fold between the first fold and the Agent notes section, or a `## ` heading is left open that `unfolded_headings` in `.gstack/plain-titles.json` does not list (a `<!-- gstack-post: keep-unfolded -->` line keeps a section open only where there is no such file). `term`: a listed word appears above the Agent notes section (code spans, code blocks, links and quotes are skipped). `receipt-placement`: the /gstack-ship receipt sits outside the Agent notes section, or text follows that section. These are warnings: gstack-post still posts, and the Plain title CI check passes and shows them. Only `gstack-plain-title check --mode refuse` exits 1, for a PR created on or after the policy's `body_since` date. **Fix.** Rewrite the body file the way the line says: up to three plain lines first, every other section under a `## ` heading (gstack-post folds it; `gstack-post fold --body-file F` shows the result without posting), and records in the Agent notes section. A section another check needs open goes in `unfolded_headings` (docs/writing-prs.md#sections-kept-open). Then post it again; an edited body reruns the CI check.
 
 <a id="plain-changelog-refused"></a>
 ### `PLAIN_TITLE: PLAIN_CHANGELOG_REFUSED <kind> "<match>" — …`
@@ -3991,7 +4005,7 @@ These codes come from `bin/gstack-plain-title`, which /gstack-ship, gstack-post 
 <a id="plain-policy-invalid"></a>
 ### `gstack-plain-title: .gstack/plain-titles.json is not valid JSON or breaks the schema … (PLAIN_POLICY_INVALID)`
 
-**Meaning.** The policy file does not parse, has an unknown key, a `codes` entry that is not a valid regex or matches empty text, an `allow` entry without a reason, or a `since` that is not a date. Exit 3; nothing was checked. **Fix.** Fix the key the line names, then run `gstack-plain-title validate`.
+**Meaning.** The policy file does not parse, has an unknown key, a `codes` entry that is not a valid regex or matches empty text, an `allow` entry without a reason, or a `since` that is not a date. Exit 3; nothing was checked, so the Plain title CI check fails, `gstack-post` exits 4 and posts nothing, and `gstack-ship-release push` refuses. **Fix.** Fix the key the line names, then run `gstack-plain-title validate`.
 
 <a id="docs-only-error"></a>
 ### `DOCS_ONLY: error (DOCS_ONLY_ERROR: git … ; fix: …)`
@@ -4628,7 +4642,7 @@ matching section in the crew guide.
 
 <a id="archive-pr-state-unknown"></a>[`archive-pr-state-unknown`](../crew/docs/troubleshooting.md#archive-pr-state-unknown) · <a id="archive-reads-stale"></a>[`archive-reads-stale`](../crew/docs/troubleshooting.md#archive-reads-stale) · <a id="archive-reads-unparsed"></a>[`archive-reads-unparsed`](../crew/docs/troubleshooting.md#archive-reads-unparsed) · <a id="archive-thread-mismatch"></a>[`archive-thread-mismatch`](../crew/docs/troubleshooting.md#archive-thread-mismatch) · <a id="arg-limit"></a>[`arg-limit`](../crew/docs/troubleshooting.md#arg-limit) · <a id="artifact-count-mismatch"></a>[`artifact-count-mismatch`](../crew/docs/troubleshooting.md#artifact-count-mismatch)
 
-<a id="artifact-dangling-ref"></a>[`artifact-dangling-ref`](../crew/docs/troubleshooting.md#artifact-dangling-ref) · <a id="artifact-dependency-cycle"></a>[`artifact-dependency-cycle`](../crew/docs/troubleshooting.md#artifact-dependency-cycle) · <a id="artifact-duplicate-id"></a>[`artifact-duplicate-id`](../crew/docs/troubleshooting.md#artifact-duplicate-id) · <a id="artifact-gate-unsettled"></a>[`artifact-gate-unsettled`](../crew/docs/troubleshooting.md#artifact-gate-unsettled) · <a id="artifact-guard-line-missing"></a>[`artifact-guard-line-missing`](../crew/docs/troubleshooting.md#artifact-guard-line-missing) · <a id="artifact-invalid-json"></a>[`artifact-invalid-json`](../crew/docs/troubleshooting.md#artifact-invalid-json)
+<a id="artifact-dangling-ref"></a>[`artifact-dangling-ref`](../crew/docs/troubleshooting.md#artifact-dangling-ref) · <a id="artifact-dependency-cycle"></a>[`artifact-dependency-cycle`](../crew/docs/troubleshooting.md#artifact-dependency-cycle) · <a id="artifact-duplicate-id"></a>[`artifact-duplicate-id`](../crew/docs/troubleshooting.md#artifact-duplicate-id) · <a id="artifact-gate-unsettled"></a>[`artifact-gate-unsettled`](../crew/docs/troubleshooting.md#artifact-gate-unsettled) · <a id="artifact-invalid-json"></a>[`artifact-invalid-json`](../crew/docs/troubleshooting.md#artifact-invalid-json)
 
 <a id="artifact-journal-mismatch"></a>[`artifact-journal-mismatch`](../crew/docs/troubleshooting.md#artifact-journal-mismatch) · <a id="artifact-machine-path"></a>[`artifact-machine-path`](../crew/docs/troubleshooting.md#artifact-machine-path) · <a id="artifact-malformed-jsonl"></a>[`artifact-malformed-jsonl`](../crew/docs/troubleshooting.md#artifact-malformed-jsonl) · <a id="artifact-missing"></a>[`artifact-missing`](../crew/docs/troubleshooting.md#artifact-missing) · <a id="artifact-not-autoplan-run"></a>[`artifact-not-autoplan-run`](../crew/docs/troubleshooting.md#artifact-not-autoplan-run) · <a id="artifact-owner-words"></a>[`artifact-owner-words`](../crew/docs/troubleshooting.md#artifact-owner-words)
 
@@ -4664,7 +4678,7 @@ matching section in the crew guide.
 
 <a id="gate-ahead-attempt-invalid"></a>[`gate-ahead-attempt-invalid`](../crew/docs/troubleshooting.md#gate-ahead-attempt-invalid) · <a id="gate-finding-open-unattended"></a>[`gate-finding-open-unattended`](../crew/docs/troubleshooting.md#gate-finding-open-unattended) · <a id="gate-owner-reply-mismatch"></a>[`gate-owner-reply-mismatch`](../crew/docs/troubleshooting.md#gate-owner-reply-mismatch) · <a id="gate-rec-stale"></a>[`gate-rec-stale`](../crew/docs/troubleshooting.md#gate-rec-stale) · <a id="gate-reply-unparsed"></a>[`gate-reply-unparsed`](../crew/docs/troubleshooting.md#gate-reply-unparsed) · <a id="gate-reuse-not-eligible"></a>[`gate-reuse-not-eligible`](../crew/docs/troubleshooting.md#gate-reuse-not-eligible)
 
-<a id="gate-rev-stale"></a>[`gate-rev-stale`](../crew/docs/troubleshooting.md#gate-rev-stale) · <a id="grant-spent"></a>[`grant-spent`](../crew/docs/troubleshooting.md#grant-spent) · <a id="grant-unknown"></a>[`grant-unknown`](../crew/docs/troubleshooting.md#grant-unknown) · <a id="gstack-version-changed"></a>[`gstack-version-changed`](../crew/docs/troubleshooting.md#gstack-version-changed) · <a id="guard-enforced"></a>[`guard-enforced`](../crew/docs/troubleshooting.md#guard-enforced) · <a id="guard-not-installed"></a>[`guard-not-installed`](../crew/docs/troubleshooting.md#guard-not-installed)
+<a id="gate-rev-stale"></a>[`gate-rev-stale`](../crew/docs/troubleshooting.md#gate-rev-stale) · <a id="grant-spent"></a>[`grant-spent`](../crew/docs/troubleshooting.md#grant-spent) · <a id="grant-unknown"></a>[`grant-unknown`](../crew/docs/troubleshooting.md#grant-unknown) · <a id="gstack-version-changed"></a>[`gstack-version-changed`](../crew/docs/troubleshooting.md#gstack-version-changed)
 
 <a id="handoff-pin-moved"></a>[`handoff-pin-moved`](../crew/docs/troubleshooting.md#handoff-pin-moved) · <a id="headroom-alarm"></a>[`headroom-alarm`](../crew/docs/troubleshooting.md#headroom-alarm) · <a id="history-policy-violation"></a>[`history-policy-violation`](../crew/docs/troubleshooting.md#history-policy-violation) · <a id="history-read-failed"></a>[`history-read-failed`](../crew/docs/troubleshooting.md#history-read-failed) · <a id="issue-links-missing"></a>[`issue-links-missing`](../crew/docs/troubleshooting.md#issue-links-missing) · <a id="issue-lookup-failed"></a>[`issue-lookup-failed`](../crew/docs/troubleshooting.md#issue-lookup-failed)
 
@@ -4672,11 +4686,11 @@ matching section in the crew guide.
 
 <a id="office-hours-probe-refused"></a>[`office-hours-probe-refused`](../crew/docs/troubleshooting.md#office-hours-probe-refused) · <a id="outside-runner-unavailable"></a>[`outside-runner-unavailable`](../crew/docs/troubleshooting.md#outside-runner-unavailable) · <a id="outside-voice-record-withheld"></a>[`outside-voice-record-withheld`](../crew/docs/troubleshooting.md#outside-voice-record-withheld) · <a id="overlay-wrong-answer"></a>[`overlay-wrong-answer`](../crew/docs/troubleshooting.md#overlay-wrong-answer) · <a id="owner-reply-required"></a>[`owner-reply-required`](../crew/docs/troubleshooting.md#owner-reply-required) · <a id="paid-case-several-owners"></a>[`paid-case-several-owners`](../crew/docs/troubleshooting.md#paid-case-several-owners) · <a id="pass-rates-unknown-flag"></a>[`pass-rates-unknown-flag`](../crew/docs/troubleshooting.md#pass-rates-unknown-flag) · <a id="phase-not-awaiting"></a>[`phase-not-awaiting`](../crew/docs/troubleshooting.md#phase-not-awaiting) · <a id="plan-amend-pending"></a>[`plan-amend-pending`](../crew/docs/troubleshooting.md#plan-amend-pending)
 
-<a id="plan-exempt-unknown"></a>[`plan-exempt-unknown`](../crew/docs/troubleshooting.md#plan-exempt-unknown) · <a id="plan-not-approved"></a>[`plan-not-approved`](../crew/docs/troubleshooting.md#plan-not-approved) · <a id="plan-record-missing"></a>[`plan-record-missing`](../crew/docs/troubleshooting.md#plan-record-missing) · <a id="plan-sections-invalid"></a>[`plan-sections-invalid`](../crew/docs/troubleshooting.md#plan-sections-invalid) · <a id="plan-store-unavailable"></a>[`plan-store-unavailable`](../crew/docs/troubleshooting.md#plan-store-unavailable) · <a id="plan-unresolved"></a>[`plan-unresolved`](../crew/docs/troubleshooting.md#plan-unresolved)
+<a id="plan-disclosures-missing"></a>[`plan-disclosures-missing`](../crew/docs/troubleshooting.md#plan-disclosures-missing) · <a id="plan-exempt-unknown"></a>[`plan-exempt-unknown`](../crew/docs/troubleshooting.md#plan-exempt-unknown) · <a id="plan-not-approved"></a>[`plan-not-approved`](../crew/docs/troubleshooting.md#plan-not-approved) · <a id="plan-record-missing"></a>[`plan-record-missing`](../crew/docs/troubleshooting.md#plan-record-missing) · <a id="plan-sections-invalid"></a>[`plan-sections-invalid`](../crew/docs/troubleshooting.md#plan-sections-invalid) · <a id="plan-store-unavailable"></a>[`plan-store-unavailable`](../crew/docs/troubleshooting.md#plan-store-unavailable) · <a id="plan-unresolved"></a>[`plan-unresolved`](../crew/docs/troubleshooting.md#plan-unresolved)
 
 <a id="policy-containment"></a>[`policy-containment`](../crew/docs/troubleshooting.md#policy-containment) · <a id="policy-exists"></a>[`policy-exists`](../crew/docs/troubleshooting.md#policy-exists) · <a id="policy-floor-above-stable"></a>[`policy-floor-above-stable`](../crew/docs/troubleshooting.md#policy-floor-above-stable) · <a id="policy-gstack-too-old"></a>[`policy-gstack-too-old`](../crew/docs/troubleshooting.md#policy-gstack-too-old) · <a id="policy-invalid"></a>[`policy-invalid`](../crew/docs/troubleshooting.md#policy-invalid) · <a id="policy-source-unavailable"></a>[`policy-source-unavailable`](../crew/docs/troubleshooting.md#policy-source-unavailable)
 
-<a id="pr-round-cap"></a>[`pr-round-cap`](../crew/docs/troubleshooting.md#pr-round-cap) · <a id="pr-shots-identical"></a>[`pr-shots-identical`](../crew/docs/troubleshooting.md#pr-shots-identical) · <a id="pr-shots-input-not-found"></a>[`pr-shots-input-not-found`](../crew/docs/troubleshooting.md#pr-shots-input-not-found) · <a id="pr-shots-input-refused"></a>[`pr-shots-input-refused`](../crew/docs/troubleshooting.md#pr-shots-input-refused) · <a id="pr-shots-render-failed"></a>[`pr-shots-render-failed`](../crew/docs/troubleshooting.md#pr-shots-render-failed) · <a id="pregate-config-invalid"></a>[`pregate-config-invalid`](../crew/docs/troubleshooting.md#pregate-config-invalid)
+<a id="review-stopped"></a>[`review-stopped`](../crew/docs/troubleshooting.md#review-stopped) · <a id="pr-shots-identical"></a>[`pr-shots-identical`](../crew/docs/troubleshooting.md#pr-shots-identical) · <a id="pr-shots-input-not-found"></a>[`pr-shots-input-not-found`](../crew/docs/troubleshooting.md#pr-shots-input-not-found) · <a id="pr-shots-input-refused"></a>[`pr-shots-input-refused`](../crew/docs/troubleshooting.md#pr-shots-input-refused) · <a id="pr-shots-render-failed"></a>[`pr-shots-render-failed`](../crew/docs/troubleshooting.md#pr-shots-render-failed) · <a id="pregate-config-invalid"></a>[`pregate-config-invalid`](../crew/docs/troubleshooting.md#pregate-config-invalid)
 
 <a id="pregate-environment"></a>[`pregate-environment`](../crew/docs/troubleshooting.md#pregate-environment) · <a id="pregate-gstack-too-old"></a>[`pregate-gstack-too-old`](../crew/docs/troubleshooting.md#pregate-gstack-too-old) · <a id="pregate-guard-failed"></a>[`pregate-guard-failed`](../crew/docs/troubleshooting.md#pregate-guard-failed) · <a id="pregate-head-policy-loosens"></a>[`pregate-head-policy-loosens`](../crew/docs/troubleshooting.md#pregate-head-policy-loosens) · <a id="pregate-incomplete"></a>[`pregate-incomplete`](../crew/docs/troubleshooting.md#pregate-incomplete) · <a id="pregate-lane-failed"></a>[`pregate-lane-failed`](../crew/docs/troubleshooting.md#pregate-lane-failed)
 
@@ -4738,5 +4752,5 @@ matching section in the crew guide.
 
 <a id="vendored-mode"></a>[`vendored-mode`](../crew/docs/troubleshooting.md#vendored-mode) · <a id="vendored-not-allowlisted"></a>[`vendored-not-allowlisted`](../crew/docs/troubleshooting.md#vendored-not-allowlisted) · <a id="vendored-unreachable"></a>[`vendored-unreachable`](../crew/docs/troubleshooting.md#vendored-unreachable) · <a id="wtree-unavailable"></a>[`wtree-unavailable`](../crew/docs/troubleshooting.md#wtree-unavailable)
 
-<a id="review-records-missing"></a>[`review-records-missing`](../crew/docs/troubleshooting.md#review-records-missing) · <a id="receipt-review-incomplete"></a>[`receipt-review-incomplete`](../crew/docs/troubleshooting.md#receipt-review-incomplete) · <a id="stage-resume-stale-tree"></a>[`stage-resume-stale-tree`](../crew/docs/troubleshooting.md#stage-resume-stale-tree) · <a id="autoplan-internal"></a>[`autoplan-internal`](../crew/docs/troubleshooting.md#autoplan-internal) · <a id="crossfire-coverage-degraded"></a>[`crossfire-coverage-degraded`](../crew/docs/troubleshooting.md#crossfire-coverage-degraded) · <a id="crossfire-flag-invalid"></a>[`crossfire-flag-invalid`](../crew/docs/troubleshooting.md#crossfire-flag-invalid)
+<a id="review-records-missing"></a>[`review-records-missing`](../crew/docs/troubleshooting.md#review-records-missing) · <a id="receipt-review-incomplete"></a>[`receipt-review-incomplete`](../crew/docs/troubleshooting.md#receipt-review-incomplete) · <a id="stage-resume-stale-tree"></a>[`stage-resume-stale-tree`](../crew/docs/troubleshooting.md#stage-resume-stale-tree) · <a id="autoplan-internal"></a>[`autoplan-internal`](../crew/docs/troubleshooting.md#autoplan-internal) · <a id="crossfire-coverage-degraded"></a>[`crossfire-coverage-degraded`](../crew/docs/troubleshooting.md#crossfire-coverage-degraded) · <a id="crossfire-flag-invalid"></a>[`crossfire-flag-invalid`](../crew/docs/troubleshooting.md#crossfire-flag-invalid) · <a id="prior-art-check-failed"></a>[`prior-art-check-failed`](../crew/docs/troubleshooting.md#prior-art-check-failed)
 <!-- gstack:moved-crew-anchors:end -->

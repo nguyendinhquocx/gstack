@@ -98,7 +98,7 @@ A project install lives in the project's `.claude/skills/gstack` or
 
 **Cursor freezes on load, or an agent's gstack skills went missing after an upgrade?** Each checkout now renders skills only for the agents installed from it (#1694). `./setup --status` lists them; `./setup --host <name>` adds one back. Pruned copies are in `~/.gstack/backups/host-renders/<time>-<id>/`, with every path in its `prune.log` ([host renders pruned](#host-renders-pruned)).
 
-**`/browse` (or `/qa`, `/design-review`) says `NEEDS_ASIDE` or `ASIDE_NOT_RUNNING`?** That's the probe telling you it's about to use the fallback browser. Want Aside? Open the app and sign in — `aside --version` should print a version and `aside repl 'console.log("ok")'` should print `ok` — then re-run. gstack never installs it for you. Want the fallback on purpose while Aside is open? `GSTACK_SKIP_ASIDE=1` makes every skill, the renderer, and `./setup` treat Aside as absent. When Aside is absent the probe prints `NEEDS_ASIDE: <OS>` and skills trust that line for the macOS-only download pitch; `GSTACK_PLATFORM` overrides the OS it names, for tests and unusual hosts (set it in your shell — gstack never reads it from a project `.env`).
+**`/browse` (or `/canary`) says `NEEDS_ASIDE` or `ASIDE_NOT_RUNNING`?** That's the probe telling you it's about to use the fallback browser. Want Aside? Open the app and sign in — `aside --version` should print a version and `aside repl 'console.log("ok")'` should print `ok` — then re-run. gstack never installs it for you. Want the fallback on purpose while Aside is open? `GSTACK_SKIP_ASIDE=1` makes every skill, the renderer, and `./setup` treat Aside as absent. When Aside is absent the probe prints `NEEDS_ASIDE: <OS>` and skills trust that line for the macOS-only download pitch; `GSTACK_PLATFORM` overrides the OS it names, for tests and unusual hosts (set it in your shell — gstack never reads it from a project `.env`).
 
 **`/browse` missing or fails on the fallback browser?** `/browse` lives in the opt-in `browser` pack — install it with `cd ~/.claude/skills/gstack && ./setup --pack browser` (or `./setup --add-include browse`). If it is already installed and the fallback browser fails, rebuild it with `cd ~/.claude/skills/gstack && bun install --production --frozen-lockfile && bun run build`.
 
@@ -114,7 +114,7 @@ types into that element; bare `browse type <text>` types into whatever has focus
 
 **State in the wrong place, or a setting that won't stick?** `~/.claude/skills/gstack/bin/gstack-paths --explain` shows which directory gstack uses for its state and why. See [docs/state-root.md](state-root.md).
 
-**Want shorter commands?** `cd ~/.claude/skills/gstack && ./setup --no-prefix` — switches from `/gstack-qa` to `/qa`. Your choice is remembered for future upgrades.
+**Want shorter commands?** `cd ~/.claude/skills/gstack && ./setup --no-prefix` — switches from `/gstack-review` to `/review`. Your choice is remembered for future upgrades.
 
 **Don't use some skills?** `gstack-config set disabled_skills make-pdf,pair-agent` stops registering them on every host, so their descriptions stop loading into each session. Claude Code updates right away; other hosts on their next `./setup --host <name>` or `/gstack-upgrade`. Their files stay installed, so a skill that calls a disabled one still works (you get a warning). Typos are rejected with the closest skill name, `gstack-upgrade` can't be disabled, and `gstack-config set disabled_skills ""` re-enables everything.
 
@@ -124,14 +124,13 @@ types into that element; bare `browse type <text>` types into whatever has focus
 
 **Don't want gstack writing learnings to `~/.gstack`?** `gstack-config set operational_learnings off` stops operational and automatic learning writes right away (explicit user-stated non-operational `/learn` entries still work) and leaves the "Operational Self-Improvement" and "Capture Learnings" sections out of rendered skills on the next `./setup` run (persisting across `/gstack-upgrade`). `gstack-config set operational_learnings on` (the default) and another `./setup` turn them back on.
 
-**Want namespaced commands?** `cd ~/.claude/skills/gstack && ./setup --prefix` — switches from `/qa` to `/gstack-qa`. Useful if you run other skill packs alongside gstack.
+**Want namespaced commands?** `cd ~/.claude/skills/gstack && ./setup --prefix` — switches from `/review` to `/gstack-review`. Useful if you run other skill packs alongside gstack.
 
 **Codex says "Skipped loading skill(s) due to invalid SKILL.md"?** Your Codex skill descriptions are stale. `${CODEX_HOME:-~/.codex}/skills/gstack` is a runtime directory, not the checkout: `./setup --status` shows the Codex row's source checkout. Fix: `cd <that source> && git pull && ./setup --host codex` — for a repo-local install, run it from inside the project.
 
 **Chromium install failed or hung during `./setup`?** The bundled browser is
 best-effort: setup records the reason, finishes registering every skill, and
-prints which skills are affected (`/qa`, `/qa-only`, `/design-review`,
-`/browse`, make-pdf, `/diagram`, `/pair-agent`). With Aside open, the browser
+prints which skills are affected (`/browse`, make-pdf, `/diagram`, `/pair-agent`). With Aside open, the browser
 skills keep running in Aside and only the fallback engine is missing;
 `/pair-agent` always needs the bundled browser. Fix the cause and re-run
 `./setup` (which preserves your saved packs and includes; add `--pack browser` if you also want `/browse`). Knobs:
@@ -146,7 +145,7 @@ gstack only deletes or links over a skill entry it can prove it created: a
 symlink into gstack, a directory carrying the `.gstack-owned` marker `./setup`
 writes into every directory it creates, or a SKILL.md that is byte-identical to
 gstack's or carries the generated `<!-- AUTO-GENERATED from ... -->` banner. A
-`qa/` or `ship/` you wrote yourself is left untouched by `./setup`,
+`review/` or `ship/` you wrote yourself is left untouched by `./setup`,
 `gstack-relink`, and both prefix-mode flips, and the linker names it in the
 final summary. Rename or move yours, or switch modes (`./setup --prefix` /
 `--no-prefix`) so the names stop colliding. If you started your own skill from
@@ -264,7 +263,10 @@ system Chromium on Alpine/musl); offline or proxied machines need network access
 to the Playwright CDN; on Linux hosts that block unprivileged user namespaces
 (AppArmor / seccomp), prefer a Chromium-specific AppArmor profile or allow user
 namespaces, or export `GSTACK_CHROMIUM_NO_SANDBOX=1` for trusted pages only so
-it applies to both the readiness check and browser skill runs; then re-run
+it applies to both the readiness check and browser skill runs; in Codex,
+Chromium crashes at launch while the `workspace-write` sandbox has no network
+access, so set `network_access = true` under `[sandbox_workspace_write]` in
+`~/.codex/config.toml` and start a new session; then re-run
 `<checkout>/bin/gstack-browser-ensure`. `--with-browser` on the installer
 front-loads the install on machines that want it now.
 
@@ -275,8 +277,7 @@ front-loads the install on machines that want it now.
 printed below gstack's). The host denies unprivileged user namespaces: stock
 Ubuntu 23.10+ under AppArmor, a container's seccomp profile, or
 `user.max_user_namespaces=0`. browse prints it after `Server failed to
-start:`, and `gstack-design-build preflight` prints it as
-`DESIGN_BUILD: unrendered code=BROWSER_SANDBOX`. gstack never turns the
+start:`. gstack never turns the
 sandbox off on its own: it already does so for root, CI, `CONTAINER` and
 Docker's `/.dockerenv`, and everywhere else that is your call.
 
@@ -645,7 +646,7 @@ names it as skipped in the `ok` line (#4324).
 **Fix.** Remove the pasted skill list from that section (keep any other gstack
 rules you wrote yourself). If you have the opt-in `browser` pack installed
 (`./setup --pack browser` or `./setup --add-include browse`), keep only the
-short browsing rule the doctor prints; on a default Core-10 install without
+short browsing rule the doctor prints; on a default core install without
 `/browse`, you can remove the `## gstack` section altogether:
 
 ```
@@ -1683,8 +1684,8 @@ Windows 11 with Smart App Control on refuses to start them. Git Bash reports
 that as `Permission denied`, which looks like a file-permission problem but is
 code integrity (PowerShell says `An Application Control policy has blocked this
 file`). setup now runs each binary's `--version` and names the blocked ones and
-the skills that need them: the gstack browser fallback (`/browse`, `/qa`,
-`/qa-only`, `/design-review`, `/canary`, `/benchmark`, `/pair-agent`,
+the skills that need them: the gstack browser fallback (`/browse`,
+`/canary`, `/benchmark`, `/pair-agent`,
 `/scrape`, `/make-pdf`), the design binary (`/design-consultation`,
 `/design-shotgun`, `/design-html`, `/plan-design-review`) and `/retro global`.
 Every other skill works. `gstack-doctor` shows the same state in its
@@ -2772,6 +2773,10 @@ a full preflight did until GST-3277).
 **What is kept.** Nothing ran: no lane, mapped or not, started. The pregate
 line above it is the pregate's own verdict.
 
+**The review doesn't wait for this.** Once the project's quick tests pass here, start
+Step 9's reviewers while CI runs. Landing still needs CI green at the exact commit. When
+the CI run already failed, the `NEXT:` line that says so is left out: fix it first.
+
 **Fix.** Follow the `NEXT:` lines. Commit and push the tree, dispatch the
 workflow they name (`gh workflow run <workflow> --ref <branch>`), wait with
 `gstack-ci-carry wait --base <base>`, and once it prints `CI_WAIT: green`
@@ -3183,6 +3188,18 @@ and re-imports the ones missing from your brain. That check needs a local gbrain
 ### `[memory-ingest] ERR: could not save ingest state <path>: <error>.`
 
 **Fix.** Fix permissions or free disk space under your gstack state root, then `/sync-gbrain`.
+
+<a id="memory-ingest-git-no-answer"></a>
+### `[memory-ingest] left N transcript(s) for the next run: Git did not answer for <folder>`
+
+**Meaning.** gstack asks Git which repository a session belongs to. Git took too
+long (30 seconds for the first such folder in a run, 5 for each one after it) or was
+killed, so gstack can't tell which source the session goes to, or whether you set
+its repository to `deny`. Nothing about those sessions was sent or recorded.
+
+**Fix.** Nothing to do if it happens once: the next `/sync-gbrain` asks again. If it
+names the same folder every time, run `git -C <folder> remote -v` there to see what
+Git waits for (a network drive that is offline, for example).
 
 <a id="memory-ingest-transcript-checkout"></a>
 ### `[memory-ingest] kept N transcript page(s) for <repo> on this machine: gbrain source <id> ...`
@@ -3740,16 +3757,6 @@ These codes come from `bin/gstack-clean`, which reclaims old codex scratch in `<
 ### `gstack-clean: unexpected gstack-clean failure … (GSTACK_CLEAN_INTERNAL)`
 
 **Meaning.** gstack-clean hit an error it does not expect; the line names it. Exit 1. Changes made before the error stay made, and each was checked right before it was made. **Fix.** Rerun once; if it repeats, report the printed error to the gstack maintainers.
-
-<a id="runaway-usage"></a>
-### `RUNAWAY_USAGE: …` (gstack-runaway)
-
-**Meaning.** `gstack-runaway` got no command, an unknown one, both or neither of `--thread` and `--dir`, a flag with no value, an unparseable `--now`, or a path that does not exist. Exit 2; nothing was read. **Fix.** Run `gstack-runaway --help` and pass the files the /runaway-stopper fetch program wrote.
-
-<a id="runaway-input"></a>
-### `RUNAWAY_INPUT: file=<path> …` (gstack-runaway)
-
-**Meaning.** That thread's file is not valid JSON, or lacks `cost.tokens`, a parseable `created_at` or numeric `tasks[].cost.tokens`. The thread is skipped (never counted as OK), the rest of the sweep still runs, `SWEEP:` counts it as `unreadable`, and the exit is 1. **Fix.** Fetch that thread again with `tools.thread.get` (the whole object, not a summary) and rerun the scan.
 
 <a id="gstack-pr-wait"></a>
 ## gstack-pr-wait

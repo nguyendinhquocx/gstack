@@ -13,7 +13,7 @@ Install gstack, run skills, configure hosts, test browsers and iOS apps, connect
 | [Tutorial: your first sprint with gstack](tutorial-first-sprint.md) | tutorial | End-to-end walkthrough from `./setup` (core default) through `/office-hours` → `/review` → `/gstack-ship`. |
 | [Tutorial: generate docs for a feature in 90 seconds](tutorial-document-generate.md) | tutorial | Guided walkthrough of `/document-generate` to produce a four-quadrant doc set and coverage map. |
 | [Why gstack, and how it works](why-gstack.md) | explanation | The story behind gstack, measured results with caveats, and how the skills map onto engineering failure modes. |
-| [Skills we deleted because a plain prompt beat them](cut-skills.md) | reference | Skills removed on eval evidence (`/qa`, `/qa-only`, `/cso`, `/investigate`), what the tests found with caveats, and what to use instead. |
+| [Skills we deleted because a plain prompt beat them](cut-skills.md) | reference | Skills removed on eval evidence (`/qa`, `/qa-only`, `/design-review`, `/cso`, `/investigate`), what the tests found with caveats, and what to use instead. |
 | [On the LOC controversy](ON_THE_LOC_CONTROVERSY.md) | explanation | Essay unpacking the lines-of-code debate in AI-assisted engineering and what the numbers actually measure. |
 | [AI research and audits](research/README.md) | explanation | Public multi-agent engineering trace compendiums, factory audits, and empirical LLM harness surveys under `docs/research/`. |
 | [Install details](install.md) | reference | Setup requirements, timing, team mode, hooks registered by `./setup`, agent harness registration, and install help. |
@@ -58,7 +58,7 @@ Install gstack, run skills, configure hosts, test browsers and iOS apps, connect
 | [GBrain write surfaces](gbrain-write-surfaces.md) | reference | Which GBrain pages gstack reads and writes, and how to verify each surface. |
 | [Plain Markdown notes and Owner Card](plain-notes.md) | how-to | Set up the 10-line Owner Card and plain `notes/` starter scaffold for cross-session memory without a memory server. |
 | [Workflow memory with Memorable](memorable-workflow-memory.md) | how-to | Connect the optional third-party Memorable recall bridge, consent model, and removal steps. |
-| [Shipped with gstack PR receipt footer](pr-receipt.md) | reference | Opt-in, head-bound PR footer (`pr_receipt_footer`), what each check badge proves, and leak guards. |
+| ["Shipped with gstack" pull request footer](pr-receipt.md) | reference | What the line at the end of some older pull requests means; gstack no longer writes it. |
 | [Uninstall](uninstall.md) | how-to | Remove gstack cleanly with the uninstall script or manual removal without losing unsaved git work. |
 
 Also at the repository root: [README](../README.md) · [Browser guide and `$B` reference](../BROWSER.md) · [Using GBrain with gstack (full guide)](../USING_GBRAIN_WITH_GSTACK.md) · [Builder ethos](../ETHOS.md) · [Changelog](../CHANGELOG.md).
@@ -86,7 +86,6 @@ Operate multi-agent workflows, ship policies, review convergence, pre-gates, rel
 | [Writing pull requests and commits](writing-prs.md) | how-to | Plain-English rules for PR titles, three-line above-the-fold summaries, commits, and release notes. |
 | [Issue triage](triage.md) | how-to | Open, parked, and closed issue states, reporter expectations, and bot-identity commenting boundaries. |
 | [Flaky tests (`gstack-flaky`)](flaky.md) | how-to | Rerun failed JUnit tests once, record flaky passes to a ledger, and quarantine persistent flakes. |
-| [Vendored upstream code](vendored-code.md) | how-to | Pin and verify byte-identical third-party files (`review_vendored`) so code review skips vendored code safely. |
 | [Write it up before you shelve it](shelved-attempt.md) | how-to | Short write-up template required before closing a failed, null, or shelved attempt. |
 | [Eval call plans](eval-calls.md) | reference | Commit and price paid-gate call plans (`gstack-eval-plan price-gate`) before approving spend. |
 | [Eval model rules (`.gstack/eval-models.json`)](eval-models.md) | reference | Repository allow/deny and model-family rules enforced across paid eval commands. |

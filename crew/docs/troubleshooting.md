@@ -1015,7 +1015,8 @@ row's check. Work it and end the review with one line per row,
 
 **Meaning.** A `REALITY:` line names its row and status but carries no
 receipt. A receipt is `path:line`, `path:line-line` or a commit sha; it is what
-makes the row a check rather than a claim.
+makes the row a check rather than a claim. Write a 64-character commit sha as
+`commit <sha>`, because a bare one can be a file checksum.
 
 **Fix.** Add where the check was made to the line, for example
 `REALITY: already-done pass 0 hits since 2026-10-09 for bin/gstack-doctor 91bbd9e`
@@ -1721,7 +1722,12 @@ one line in the base branch's
 `.gstack/sealed-allow.tsv`: `rule<TAB>path<TAB>sha<TAB>reason`, where `sha` is
 the full commit sha (a shortened one is ignored and named on stderr). A private
 destination sets `"visibility": "private"` under `sealed` in the base branch's
-`.gstack/pregate.json`. Capy's pull-request tool may not run local hooks, so
+`.gstack/pregate.json`. That speaks only for the project's own repository
+(`upstream` if its main branch says it, else `origin` or the only remote), and
+only while GitHub doesn't call it public and it doesn't answer without a
+sign-in. For a private fork that `gh` can't
+read, run the `git config --add gstack.sealed.privateRemote ...` command the
+message gives ([visibility](../../docs/pregate.md#sealed-visibility)). Capy's pull-request tool may not run local hooks, so
 run `gstack-pregate sealed` yourself before any push or PR creation.
 
 **`could not read the published commits: git diff-tree -p failed (<why>)`.**
@@ -3297,8 +3303,8 @@ other than `bun test`; the files are appended to the command.
 <a id="queue-post-merge-red"></a>
 ### `QUEUE_POST_MERGE_RED`
 
-**Meaning.** `gstack-ship-queue verify --post-merge <sha>` (the full 40-character
-SHA) watched the check runs attached to a commit the train merged onto the
+**Meaning.** `gstack-ship-queue verify --post-merge <sha>` (the full SHA: 40
+characters, 64 in a SHA-256 repository) watched the check runs attached to a commit the train merged onto the
 base branch (the push workflows: free tests, the Windows subset, the main
 backstop) and its commit statuses until none was still running, and at least
 one check concluded `failure`, `timed_out`, `cancelled` or another non-success,

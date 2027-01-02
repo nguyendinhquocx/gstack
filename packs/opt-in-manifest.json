@@ -10,6 +10,7 @@
     "plan-eng-review",
     "review",
     "ship",
+    "land-and-deploy",
     "captain",
     "benchmark",
     "careful",
@@ -54,14 +55,13 @@
       ]
     },
     "release": {
-      "description": "Deployments, post-ship canary monitoring, release docs, upgrades, and modernization.",
-      "count": 9,
+      "description": "Deploy setup, post-ship canary monitoring, release docs, upgrades, and modernization.",
+      "count": 8,
       "skills": [
         "build-check",
         "canary",
         "document-release",
         "gstack-upgrade",
-        "land-and-deploy",
         "landing-report",
         "merge-queue",
         "modernize",
@@ -70,7 +70,7 @@
     },
     "ops": {
       "description": "Operational telemetry, retros, model benchmarks, context save/restore, and cloud runners.",
-      "count": 11,
+      "count": 12,
       "skills": [
         "benchmark-models",
         "ci-audit",
@@ -80,6 +80,7 @@
         "eval-plan",
         "health",
         "learn",
+        "product-funnel",
         "retro",
         "runaway-stopper",
         "ubicloud"
@@ -365,14 +366,6 @@
       "template_path": "ios-sync/SKILL.md.tmpl"
     },
     {
-      "name": "land-and-deploy",
-      "dir": "land-and-deploy",
-      "pack": "release",
-      "description": "Merge a pull request once its checks pass, release it, and use what changed on the live site, now and ten minutes later. Use for: merge and deploy. (gstack)",
-      "path": "land-and-deploy/SKILL.md",
-      "template_path": "land-and-deploy/SKILL.md.tmpl"
-    },
-    {
       "name": "landing-report",
       "dir": "landing-report",
       "pack": "release",
@@ -459,6 +452,14 @@
       "description": "Plan capped migration slices, track trunk drift, verify base syncs, and run isolated mutation audits for large rewrites. Use for /port. (gstack)",
       "path": "port/SKILL.md",
       "template_path": "port/SKILL.md.tmpl"
+    },
+    {
+      "name": "product-funnel",
+      "dir": "product-funnel",
+      "pack": "ops",
+      "description": "Find where people stop in your product, learn why, fix one thing and check that it helped. Use for: product funnel, where do people drop off. (gstack)",
+      "path": "product-funnel/SKILL.md",
+      "template_path": "product-funnel/SKILL.md.tmpl"
     },
     {
       "name": "retro",

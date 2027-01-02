@@ -1335,7 +1335,8 @@ describe('Codex generation (--host codex)', () => {
       const content = fs.readFileSync(metadata, 'utf-8');
       expect(content).toContain(`display_name: "${skill.codexName}"`);
       expect(content).toContain('short_description:');
-      expect(content).toContain('allow_implicit_invocation: true');
+      const typedOnly = ['gstack-land-and-deploy', 'gstack-modernize'].includes(skill.codexName);
+      expect(content).toContain(`allow_implicit_invocation: ${!typedOnly}`);
     }
   });
 
@@ -2943,6 +2944,14 @@ describe('plan-mode-info resolver (handshake-replacement)', () => {
       }
     }
     expect(checked).toBeGreaterThan(0);
+  });
+
+  test('/pair-agent names the file `pair-agent --local <agent>` writes, whichever agent reads the page', () => {
+    const written = ['openclaw', 'codex', 'cursor'].map(name => `~/${__getHostConfig(name).globalRoot}/browse-remote.json`);
+    const pages = ALL_HOST_CONFIGS.filter(host => host.name !== 'claude')
+      .map(host => path.join(EXTERNAL_OUT, host.hostSubdir, 'skills', 'gstack-pair-agent', 'SKILL.md')).filter(page => fs.existsSync(page));
+    expect(pages.some(page => page.includes(`${path.sep}.kiro${path.sep}`))).toBe(true);
+    for (const page of pages) expect([...fs.readFileSync(page, 'utf8').match(/~\/\S*\/browse-remote\.json/g) ?? []], page).toEqual(written);
   });
 
   test('plan-mode section renders only for hosts whose capabilities declare planMode under full preamble (#3168)', () => {

@@ -14,6 +14,7 @@ export const PR_PROFILE_CASE_IDS = [
   'hermetic-canary', 'hermetic-sentinel',
   'browse-basic', 'browse-snapshot', 'skillmd-setup-discovery',
   'review-sql-injection', 'review-gate-integrity',
+  'review-repairs-and-names-open', 'plan-ceo-review-finds-existing',
   'auq-format-gate', 'plan-design-review-no-ui-scope',
   'tpa-present', 'tpa-absent-linux',
   'setup-deploy-workflow', 'context-restore-loads-latest', 'plan-tune-inspect',
@@ -30,6 +31,7 @@ export const PR_PROFILE_FILES: Record<string, readonly string[]> = {
   'test/skill-e2e-bws.test.ts': ['browse-basic', 'browse-snapshot', 'skillmd-setup-discovery'],
   'test/skill-e2e-review.test.ts': ['review-sql-injection'],
   'test/skill-e2e-gate-integrity.test.ts': ['review-gate-integrity'],
+  'test/skill-e2e-real-use.test.ts': ['review-repairs-and-names-open', 'plan-ceo-review-finds-existing'],
   'test/skill-e2e-test-value.test.ts': ['test-audit-report-only'],
   'test/skill-e2e-ask-user-question-format-compliance.test.ts': ['auq-format-gate'],
   'test/skill-e2e-design.test.ts': ['plan-design-review-no-ui-scope'],
@@ -215,6 +217,10 @@ export const FREE_ONLY_PR_FILES = [
   'scripts/lib/shard-jobs.ts', // Free runner's --ci-run --jobs sub-shards; ship-measure loads it through test-free-shards.ts, so its touchfiles list it.
   'test/helpers/stored-zip.ts', // Read only by the free test-health report tests.
   'scripts/free-test-durations.json',
+  'scripts/free-test-times.json',
+  'scripts/lib/free-parts.ts', // Imported only by the free shard runner.
+  'scripts/lib/free-ci-plan.ts', // The free shard runner's plan, moved out of it.
+  'scripts/free-reads.ts', 'scripts/lib/free-reads.ts', 'scripts/lib/strace-reads.ts', '.github/workflows/free-reads.yml', // Which free tests a change can't affect.
   'scripts/free-test-durations-windows.json', // Read only by the free Windows plan (scripts/test-free-shards.ts --windows-only --ci-plan).
   'scripts/free-test-seed-allowlist.json', // Read only by the free seed ratchet (test/free-seed-ratchet.test.ts).
   'scripts/paid-test-durations.json',
@@ -250,6 +256,7 @@ export const FREE_ONLY_PR_FILES = [
   '.github/workflows/actionlint.yml',
   '.github/workflows/arm-setup-smoke.yml',
   '.github/workflows/ci-audit-weekly.yml', // Monday report-only CI cost audit on free ubuntu-24.04; no paid case reads or runs it.
+  '.github/workflows/ci-caches.yml', // Saves the free suite's caches on main; runs no test.
   '.github/workflows/ci-image.yml',
   '.github/workflows/codex-hooks.yml', // Installs the pinned Codex CLI and runs the free test/codex-hooks-real-codex.test.ts; no paid case reads it.
   '.github/workflows/dependency-review.yml',

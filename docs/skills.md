@@ -5,7 +5,7 @@ Overview of all 63 gstack skills â€” install packs, tiers, and evidence status â
 ## Default install (core) and opt-in packs
 
 Running `./setup` installs the **core** workflow pack plus the always-enabled `/gstack-upgrade` updater by default so your agent's skill catalog stays fast and focused:
-`/office-hours`, `/autoplan`, `/plan-ceo-review`, `/plan-eng-review`, `/review`, `/gstack-ship`, `/captain`, `/benchmark`, `/careful`, `/freeze`, `/unfreeze`, and `/gstack-upgrade`.
+`/office-hours`, `/autoplan`, `/plan-ceo-review`, `/plan-eng-review`, `/review`, `/gstack-ship`, `/land-and-deploy`, `/captain`, `/benchmark`, `/careful`, `/freeze`, `/unfreeze`, and `/gstack-upgrade`.
 
 The other skills stay in the repository and are grouped into opt-in packs in [`packs/skill-packs.json`](../packs/skill-packs.json) (with a machine-readable catalog at [`packs/opt-in-manifest.json`](../packs/opt-in-manifest.json)):
 
@@ -53,7 +53,7 @@ The Evidence column says what gstack's own tests found for each skill: helps, mi
 | [`/plan-eng-review`](#plan-eng-review) | untested | **Eng Manager** | Checks the plan against the code, finds what it forgot (existing data, parallel runs, other callers, a step that fails halfway) and fixes the plan. |
 | [`/plan-design-review`](#plan-design-review) | untested | **Senior Designer** | Interactive plan-mode design review. Rates each dimension 0-10, explains what a 10 looks like, fixes the plan. Works in plan mode. |
 | [`/design-consultation`](#design-consultation) | untested | **Design Partner** | Build a complete design system from scratch. Knows the landscape, proposes creative risks, generates realistic product mockups. Design at the heart of all other phases. |
-| [`/review`](#review) | untested | **Staff Engineer** | Looks for the bugs that pass CI but blow up in production. Four readers go through the change without seeing each other's findings, then one pass fixes what's real and another company's model reads the result. The last one tested was "a small lead over plain Opus 5.6, not a proven one" ([result](https://github.com/garrytan/gstack-evals/blob/main/wiki/board/2026-12-29-capy-review-new-pull-requests-results/README.md)); the text has changed slightly since. The version before it, in v1.115.0.0, on Opus 5.6, caught the same 7 of 11 serious bugs as a plain request, at 16 times the cost, on too few cases to rule out a difference ([result](https://github.com/garrytan/gstack-evals/blob/main/wiki/board/2026-12-26-geva-991-review-v1-115-0-0-against-plain-opus/README.md)). An older version was ahead of plain ([older results](https://github.com/garrytan/gstack-evals#results-at-a-glance)). |
+| [`/review`](#review) | untested | **Staff Engineer** | Looks for the bugs that pass CI but blow up in production. Two readers, or four for a large change, go through it without seeing each other's findings, then one pass fixes what's real and another company's model reads the result. The last one tested was "a small lead over plain Opus 5.6, not a proven one" ([result](https://github.com/garrytan/gstack-evals/blob/main/wiki/board/2026-12-29-capy-review-new-pull-requests-results/README.md)); the text has changed slightly since. The version before it, in v1.115.0.0, on Opus 5.6, caught the same 7 of 11 serious bugs as a plain request, at 16 times the cost, on too few cases to rule out a difference ([result](https://github.com/garrytan/gstack-evals/blob/main/wiki/board/2026-12-26-geva-991-review-v1-115-0-0-against-plain-opus/README.md)). An older version was ahead of plain ([older results](https://github.com/garrytan/gstack-evals#results-at-a-glance)). |
 | [`/build-check`](#build-check) | untested | **Build Loop** | Reads the CI config, runs every pull request job that can run on your machine, fixes what is red, and says what it left to CI. |
 | [`/design-shotgun`](#design-shotgun) | untested | **Design Explorer** | Generate multiple AI design variants, open a comparison board in your browser, and iterate until you approve a direction. Taste memory biases toward your preferences. |
 | [`/design-taste`](../design-taste/SKILL.md) | untested | **Taste Extractor** | Measure a reference URL or screenshot into an interactive specimen canvas (`taste-canvas.js`), verify palette/font/token fidelity with `gstack-design-measure.ts check`, and optionally emit `DESIGN.md`. |
@@ -83,6 +83,7 @@ The Evidence column says what gstack's own tests found for each skill: helps, mi
 | [`/health`](../health/SKILL.md) | untested | **Code Quality Dashboard** | Runs your type checker, linter, tests and dead-code check, looks at what they leave out, and gives a 0-10 score you can compare over time. |
 | [`/ci-audit`](../ci-audit/SKILL.md) | untested | **CI Speed, Cost & Hygiene Auditor** | Audit GitHub Actions workflows, PR wall-clock critical paths, live runner spend, provider billing CSVs, weekly CI-00 alarms, cache/reuse efficiency, concurrency cancellation, CI history scripts, and ephemeral VMs (static, diff, speed, and run modes) via `bin/gstack-ci-audit`. |
 | [`/complexity-killer`](complexity-killer.md) | untested | **Simplification Auditor** | Read-only audit across CI workflows, hooks, rules, and always-loaded instructions ranking safe simplifications by cost, unique harm prevented, safe cut, and rollback via `bin/gstack-complexity-killer`. Opt-in via `./setup --add-include complexity-killer` (or `--pack ops`). |
+| [`/product-funnel`](../product-funnel/SKILL.md) | untested | **Growth PM** | Find where people stop in your product, learn why, fix one thing and check whether it helped. `bin/gstack-funnel` works out the numbers from your own event export, on your machine. Opt-in via `./setup --add-include product-funnel` (or `--pack ops`). |
 | [`/deslop-shared-libs`](#deslop-shared-libs) | untested | **Shared Code Reviewer** | Find worthwhile shared-code extractions in recent work. Recommendations only. |
 | [`/write-skill`](#write-skill) | untested | **Skill Editor** | Write or improve an agent skill without bloat: edit ladder, size per level, skill-to-bin drift check, full diets with a before/after test. |
 | [`/test-audit`](#test-audit) | untested | **Test Auditor** | Finds tests that prove nothing or only repeat another one, and code that only tests still use, by breaking the code and seeing what stays green. Changes nothing until you say so. |
@@ -586,9 +587,9 @@ Findings get fixed, not just listed. `/review` checks each finding against the c
 
 ### The readers
 
-The agent loads your change, the code around it and your repository's own page about threats or principles, if it has one. Then it starts four readers, or two for a small change. All get the same short, plain request, and none of them sees what another one found. In Claude Code they start from what the agent has already read, so you pay for loading the change once. After that the agent puts the findings together, looks for what everyone missed, drops what isn't real and fixes the serious bugs.
+The agent loads your change, the code around it and your repository's own page about threats or principles, if it has one. Then it starts two readers, or four when more than about 200 lines of code changed. All get the same short, plain request, and none of them sees what another one found. In Claude Code they start from what the agent has already read, so you pay for loading the change once. After that the agent puts the findings together, looks for what everyone missed, drops what isn't real and fixes the serious bugs.
 
-After a repair, a model from another company (Codex from Claude Code, Claude Code from Codex) reads the change and the repair once. It also reads when nothing needed a repair but a revert wouldn't undo the harm (data lost, private data or access exposed, money or messages sent, a permanent release or number, people hurt, outside code trusted), or when you ask. What the repair broke is taken back; what else it finds comes back to you as open. When no other model is installed, a fresh reader reads the repair and the review says so.
+After a repair, a model from another company (Codex from Claude Code, Claude Code from Codex) reads the change and the repair once. It also reads when nothing needed a repair but a revert wouldn't undo the harm (data lost, private data or access exposed, money or messages sent, a permanent release or number, people hurt, outside code trusted), or when you ask. What the repair broke is taken back; what else it finds comes back to you as open. When no other model is installed, a fresh reader steps in after a repair and reads the same two things, and the review says so. In Claude Code that reader is a second Claude, and in our test a second Claude found fewer of the serious bugs than OpenAI's model. So installing Codex and signing in to it makes that last reading better.
 
 `/gstack-ship` starts no reviewer for a change you can undo: tests and CI decide.
 
@@ -643,17 +644,17 @@ Once I have decided what to build, nailed the technical plan, and run a serious 
 
 `/gstack-ship` is for the final mile. It is for a ready branch, not for deciding what to build.
 
-This is where the model should stop behaving like a brainstorm partner and start behaving like a disciplined release engineer. The heart of the page is two sentences:
+This is where the model should stop behaving like a brainstorm partner and start behaving like a disciplined release engineer. The heart of the page:
 
-> Right before you merge, read any new comments on the pull request and check that it still works together with what has landed on main since. After the release, wait ten minutes, look at the live site and its logs once more, put right whatever is broken, and tell me how it stands only after that.
+> Right before you merge, read any new comments on the pull request and check that it still works together with what has landed on main since. Don't say it's live until you've used what changed on the site its users use, and again ten minutes later. If something is wrong, fix it or put it back, and check that too.
 
-If you ask it to ship, release or go live, that's your yes to merging and releasing, and it doesn't ask again. Typed on its own, `/gstack-ship` stops once the pull request is open. The rest of the page is what gstack adds:
+If you ask it to ship, release or go live, that's your yes to merging and releasing, and it doesn't ask again. Typed on its own, `/gstack-ship` stops once the pull request is open. From the merge on it does what [`/land-and-deploy`](#land-and-deploy) does: both share one page and differ only in where they start. The rest of the page is what gstack adds:
 
 - **Get ready.** It never works on the base branch itself, corrects the docs the change makes wrong, and writes the version and changelog entry if the project keeps them.
 - **Test.** It runs the project's own tests on the commit it pushes.
 - **Push.** Every commit about to leave your machine is scanned for keys first, and it never force-pushes.
 - **Pull request.** It says how the change can be undone, and no reviewer starts. Data lost, private data or access exposed, money or messages sent, a permanent release, people hurt or outside code trusted can't be undone, and gets [a second look](../review/second-look.md) by two readers before the merge. [writing-prs.md](writing-prs.md) has the full shape.
-- **Merge.** Only the exact commit it tested, and not while someone asks to wait or a serious finding is open.
+- **Merge.** It reads the linked issue again and looks for new ones that mean the release has to wait. Then it merges only the exact commit it tested, and not while someone asks to wait or a serious finding is open.
 
 It runs no coverage audit, plan audit or docs audit of its own, sets no limits on tokens or time, and doesn't set up a test framework.
 
@@ -687,15 +688,15 @@ The consent rules are strict and pin-tested: one explicit question per task nami
 
 This gets a finished pull request to the people it's for, and doesn't call it live until it has used it there.
 
-`/gstack-ship` opens the pull request. `/land-and-deploy` takes it from there, in three steps:
+`/gstack-ship` opens the pull request. `/land-and-deploy` takes it from there, in three steps. If there's no pull request yet, it opens one first, the way `/gstack-ship` does.
 
-1. **Merge.** It reads the change, and if it sees something that could break the live site, it fixes that on the pull request first. Then it waits for the checks and merges exactly the commit it read. Every check has to have passed, and nobody may have put it on hold. It asks you before merging over a red check your repository doesn't require, or when no CI ran at all. It never uses `--admin` or auto-merge, and it leaves the branch where it is.
+1. **Merge.** It reads the change, and if it sees something that could break the live site, it fixes that on the pull request first. Then it waits for the checks and merges exactly the commit it read. Every check has to have passed, and nobody may have put it on hold. It asks you before merging over a red check your repository doesn't require. When no CI ran at all, it runs your project's tests on that commit itself, and asks you only if it can't. It never uses `--admin` or auto-merge, and it leaves the branch where it is.
 2. **Release.** It finds out how a merge reaches your users and starts the release if that doesn't happen by itself. If your project doesn't say how, it asks. Typing `/land-and-deploy` is your yes to both the merge and the release.
-3. **Use it, twice.** It does what the change is for on the address your users open, and again ten minutes later, because some releases break only after a few minutes. If something is wrong, it puts the old version back or fixes it, and checks that too.
+3. **Use it, twice.** It does what the change is for on the address your users open, and again ten minutes later, because some releases break only after a few minutes. If something is wrong, it puts the old version back or fixes it, and checks that too. It also finds out what else uses the thing you changed, checks it there, and names what it couldn't check.
 
 If it couldn't use the change on the live site, it says "merged, not confirmed live" and why. If there's nothing to release, like in a library, it says it's merged and stops.
 
-It works with GitHub.
+The merge command, `gstack-merge-pr`, works with GitHub. On another host it merges the way your project does.
 
 ### Setup
 

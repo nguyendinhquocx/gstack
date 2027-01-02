@@ -16,7 +16,7 @@ const dir = () => {
   dirs.push(value);
   return value;
 };
-const waitFor = async (check: () => boolean, timeout = 3000) => {
+const waitFor = async (check: () => boolean, timeout = 8000) => {
   const deadline = Date.now() + timeout;
   while (Date.now() < deadline) {
     if (check()) return true;
@@ -93,7 +93,7 @@ describe('terminal-agent owned lifecycle regression', () => {
     expect(isOurAgent(firstRecord)).toBe(false);
     expect(isOurAgent(siblingRecord)).toBe(true);
     expect(readAgentRecord(firstDir)?.pid).toBe(replacement);
-  });
+  }, 30000);
 
   test('child waits for its PID to replace the pre-spawn reservation', async () => {
     const stateDir = dir();
@@ -109,7 +109,7 @@ describe('terminal-agent owned lifecycle regression', () => {
       expect(await waitFor(() => fs.existsSync(path.join(stateDir, 'terminal-port')))).toBe(true);
       expect(readAgentRecord(stateDir)?.pid).toBe(pid);
     } finally { (Bun as any).spawn = originalSpawn; }
-  });
+  }, 30000);
 
   test('failed signals retain the live record and prevent a duplicate spawn', () => {
     const stateDir = dir();
@@ -269,7 +269,7 @@ describe('terminal-agent owned lifecycle regression', () => {
       if (child) try { originalKill(child.pid, 'SIGCONT'); } catch {}
       try { child?.kill('SIGKILL'); } catch {}
     }
-  }, 6000);
+  }, 30000);
 
   test('owner death and record takeover shut down the old generation without deleting its successor', async () => {
     const stateDir = dir();
@@ -292,7 +292,7 @@ describe('terminal-agent owned lifecycle regression', () => {
     expect(await waitFor(() => !isOurAgent(original), 5000)).toBe(true);
     expect(readAgentRecord(stateDir)).toEqual(successor);
     expect(first).toBeGreaterThan(0);
-  }, 12000);
+  }, 30000);
 
   test('losing concurrent startup cannot publish over the winning generation', async () => {
     const stateDir = dir();
@@ -346,7 +346,8 @@ describe('terminal-agent owned lifecycle regression', () => {
       stdio: ['ignore', 'ignore', 'ignore'],
     });
     try {
-      expect(await waitFor(() => fs.existsSync(stateFile))).toBe(true);
+      // A cold start of the whole server took over 3s on a Mac that ran three other test processes (run 53297397018).
+      expect(await waitFor(() => fs.existsSync(stateFile), 8000)).toBe(true);
       expect(await waitFor(() => {
         const record = readAgentRecord(stateDir);
         return !!record && record.pid > 0 && isOurAgent(record, daemon.pid);
@@ -367,5 +368,5 @@ describe('terminal-agent owned lifecycle regression', () => {
       try { daemon.kill('SIGKILL'); } catch {}
       await daemon.exited;
     }
-  }, 15000);
+  }, 30000);
 });

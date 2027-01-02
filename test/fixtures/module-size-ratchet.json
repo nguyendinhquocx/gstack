@@ -64,6 +64,10 @@
     { "file": "scripts/eval-bg.ts", "movedFrom": "(new: eval:bg dispatch/local backend, W5d)" },
     { "file": "test/helpers/module-size.ts", "movedFrom": "(new: ratchet (c) counter)" },
     { "file": "scripts/lib/free-home-guard.ts", "movedFrom": "(new: free-lane home-write tripwire, kept out of scripts/test-free-shards.ts)" },
+    { "file": "scripts/lib/free-ci-plan.ts", "movedFrom": "scripts/test-free-shards.ts" },
+    { "file": "scripts/lib/free-reads.ts", "movedFrom": "(new: which test files a change can't affect)" },
+    { "file": "scripts/lib/strace-reads.ts", "movedFrom": "(new: the paths a traced test touched)" },
+    { "file": "scripts/free-reads.ts", "movedFrom": "(new: records what each test file reads)" },
     { "file": "scripts/lib/shard-jobs.ts", "movedFrom": "(new: --ci-run --jobs sub-shards and per-file JUnit counts, kept out of scripts/test-free-shards.ts and scripts/lib/shard-engine.ts, GSTA-203)" },
     { "file": "browse/src/routes/activity.ts", "movedFrom": "browse/src/server.ts" },
     { "file": "browse/src/routes/commands.ts", "movedFrom": "browse/src/server.ts" },
@@ -233,6 +237,11 @@
     { "file": "lib/ci-audit/checks/ci09b-live-vms.ts", "movedFrom": "(new: opt-in CI-09b live ephemeral VM check via --vms-json or trusted CLI-only --check-ubicloud-vms)" },
     { "file": "lib/github-actions-normalize.ts", "movedFrom": "lib/github-actions-history.ts (bounded run/job normalization, step compaction, v2 cache key helper, and 2xx envelope validation)" },
     { "file": "lib/ci-audit/job-match.ts", "movedFrom": "lib/ci-audit/checks/ci04-07-runtime-jobs.ts (shared YAML-to-runtime job matcher with uniqueness and local git workflow revision verification)" },
+    { "file": "lib/ci-audit/gaps.ts", "movedFrom": "lib/ci-audit/runtime.ts (what a collection could not read, and the message that names it)" },
+    { "file": "lib/ci-audit/compare.ts", "movedFrom": "(new: before/after comparison of CI runs behind gstack-ci-audit compare)" },
+    { "file": "lib/ci-audit/compare-rule.ts", "movedFrom": "(new: the rule that decides faster, no benefit or can't tell)" },
+    { "file": "lib/ci-audit/compare-workflow.ts", "movedFrom": "(new: weakened checks and tests between two commits)" },
+    { "file": "lib/ci-audit/test-counts.ts", "movedFrom": "(new: test totals read from CI job logs)" },
     { "file": "lib/ci-audit/checks/pr-scope.ts", "movedFrom": "(new: per-job PR-gating scope, deploy/if exclusion, and paid-runner helpers for CI-04/CI-10..CI-14)" },
     { "file": "lib/ci-audit/checks/ci10-checkout-depth.ts", "movedFrom": "(new: CI-10 static full fetch-depth: 0 checkout check with offline full-blob reader detection)" },
     { "file": "lib/ci-audit/checks/ci11-timeout.ts", "movedFrom": "(new: CI-11 static missing/invalid timeout-minutes check with paid-runner severity escalation)" },
@@ -317,10 +326,12 @@
     { "file": "lib/complexity-killer/analyze.ts", "movedFrom": "(new: fail-closed harm classification, allowlist safety locks, unit-separated ranking, and reversal recipes)" },
     { "file": "lib/complexity-killer/render.ts", "movedFrom": "(new: always-on fail-closed redaction, four-part North Star renderer, and CLI entrypoint)" },
     { "file": "lib/autoplan-prior-art.ts", "movedFrom": "(new: deterministic prior-art-first classification, dual-ceiling research budget tracker, live-status verification checks, and attribution validators for /autoplan)" },
-    { "file": "lib/autoplan-prior-art-cli.ts", "movedFrom": "(new: operational CLI subcommand handler, persisted dual-ceiling budget enforcer, and Markdown prior-art section inspector for bin/gstack-autoplan)" }
+    { "file": "lib/autoplan-prior-art-cli.ts", "movedFrom": "(new: operational CLI subcommand handler, persisted dual-ceiling budget enforcer, and Markdown prior-art section inspector for bin/gstack-autoplan)" },
+    { "file": "lib/free-test-part.ts", "movedFrom": "(new: names of the parts of a long test file)" },
+    { "file": "scripts/lib/free-parts.ts", "movedFrom": "(new: long test files divided into parts for the CI free suite)" }
   ],
   "residualFiles": [
-    { "file": "scripts/test-free-shards.ts", "maxLines": 2361, "reason": "free lane policy after the shard engine took spawn, sandbox, logs, seeds and flags" },
+    { "file": "scripts/test-free-shards.ts", "maxLines": 2288, "reason": "free lane policy after the shard engine took spawn, sandbox, logs, seeds and flags" },
     { "file": "scripts/test-paid-shards.ts", "maxLines": 1921, "reason": "paid lane policy after the shard engine took sandbox, logs, seeds, verdicts and flags" },
     { "file": "browse/src/server.ts", "maxLines": 2224, "reason": "server lifecycle, tunnel filter and fetch entry after the route table took dispatch, auth and handlers" },
     { "file": "test/helpers/claude-pty-runner.ts", "maxLines": 30, "reason": "re-export barrel for the 117 importers after the split into test/helpers/pty/*" }

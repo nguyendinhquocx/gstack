@@ -22,6 +22,7 @@ import { spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { LAST_STEPS } from '../scripts/free-tests-watch';
 
 const ROOT = path.resolve(__dirname, '..');
 const WORKFLOWS_DIR = path.join(ROOT, '.github', 'workflows');
@@ -33,8 +34,8 @@ interface Pin {
   job?: string;
 }
 
-/** The one job that also runs on the supported minimum, GSTACK_BUN_TESTED. */
-const DEFAULT_BUN_JOB = 'quick-bun-default';
+/** The one job that runs on the supported minimum, GSTACK_BUN_TESTED. */
+const MINIMUM_BUN_JOB = 'minimum-bun';
 
 function collectPins(): Pin[] {
   const pins: Pin[] = [];
@@ -78,8 +79,8 @@ function collectPins(): Pin[] {
 }
 
 describe('bun version pins', () => {
-  test('every CI surface pins the same bun version (the job that also runs the minimum aside)', () => {
-    const pins = collectPins().filter(p => p.job !== DEFAULT_BUN_JOB);
+  test('every CI surface pins the same bun version (the job that runs the minimum aside)', () => {
+    const pins = collectPins().filter(p => p.job !== MINIMUM_BUN_JOB);
     // Sanity: the scan found the known surfaces (a regex rot that finds
     // nothing must fail loudly, not vacuously pass).
     expect(pins.length).toBeGreaterThanOrEqual(6);
@@ -209,21 +210,21 @@ describe('install default Bun (A2, A-g)', () => {
       fs.rmSync(base, { recursive: true, force: true });
     }
   });
-  test('one CI job runs the quick free tier on GSTACK_BUN_DEFAULT and the launch tests on the minimum, and the free-tests aggregate requires it', () => {
-    const inJob = collectPins().filter(p => p.job === DEFAULT_BUN_JOB);
-    expect(inJob.map(p => p.version)).toEqual([installDefault, tested]);
-    const workflow = Bun.YAML.parse(fs.readFileSync(path.join(WORKFLOWS_DIR, 'free-tests.yml'), 'utf-8')) as { jobs: Record<string, { needs?: string[]; steps: { run?: string }[] }> };
-    expect(workflow.jobs[DEFAULT_BUN_JOB].steps.some(step => step.run?.includes('bun run test:quick'))).toBe(true);
-    expect(workflow.jobs[DEFAULT_BUN_JOB].steps.at(-1)?.run).toContain('test/bun-isolation-launch.test.ts');
-    expect(workflow.jobs['free-tests'].needs).toContain(DEFAULT_BUN_JOB);
+  test('one CI job runs the launch tests on the supported minimum, and the free-tests aggregate requires it', () => {
+    const inJob = collectPins().filter(p => p.job === MINIMUM_BUN_JOB);
+    expect(inJob.map(p => p.version)).toEqual([tested]);
+    const workflow = Bun.YAML.parse(fs.readFileSync(path.join(WORKFLOWS_DIR, 'free-tests.yml'), 'utf-8')) as { jobs: Record<string, { needs?: string[]; steps: { name?: string; run?: string }[] }> };
+    expect(workflow.jobs[MINIMUM_BUN_JOB].steps.at(-1)?.run).toContain('test/bun-isolation-launch.test.ts');
+    // free-tests-watch.test.ts shows that a missing step or job of LAST_STEPS keeps the required check from passing.
+    expect(LAST_STEPS[MINIMUM_BUN_JOB] as readonly string[]).toEqual(workflow.jobs[MINIMUM_BUN_JOB].steps.filter(step => /bun-isolation-launch/.test(step.run ?? '')).map(step => step.name ?? ''));
   });
 });
 
 describe('Bun requirement surfaces agree (E1)', () => {
   const { floor, tested, installDefault } = bunVersionsFile();
 
-  test('install default == every CI pin (the job that also runs the minimum aside); tested version == engines.bun lower bound; floor sits below it', () => {
-    const ciVersions = [...new Set(collectPins().filter((p) => p.job !== DEFAULT_BUN_JOB).map((p) => p.version))];
+  test('install default == every CI pin (the job that runs the minimum aside); tested version == engines.bun lower bound; floor sits below it', () => {
+    const ciVersions = [...new Set(collectPins().filter((p) => p.job !== MINIMUM_BUN_JOB).map((p) => p.version))];
     expect(ciVersions).toEqual([installDefault]);
     const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf-8'));
     expect(pkg.engines?.bun).toBe(`>=${tested}`);

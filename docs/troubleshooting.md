@@ -141,18 +141,24 @@ install entirely (CI, no-browser boxes); `GSTACK_CHROMIUM_NO_SANDBOX=1` is the
 fix when Chromium installs but cannot launch because the host blocks
 unprivileged user namespaces (Ubuntu 24.04+ AppArmor default, #2157).
 
+**You already have your own skill called `review` (or `captain`, or any other gstack name)?**
+Yours keeps its name and is never changed. gstack installs only that one skill
+as `gstack-<name>`, and setup tells you what to type: `/gstack-<name>` in Claude
+Code, `$gstack-<name>` in Codex. All other gstack skills keep their short names.
+If you rename or remove yours, run `./setup` again and gstack's gets the short
+name back.
+
 **Setup ended with "Not registered (a skill you own already uses the name; left untouched)"?**
+You have your own skill under the `gstack-` name too, so gstack left its skill
+out. Rename one of yours, then run `./setup` again.
+
 gstack only deletes or links over a skill entry it can prove it created: a
 symlink into gstack, a directory carrying the `.gstack-owned` marker `./setup`
 writes into every directory it creates, or a SKILL.md that is byte-identical to
-gstack's or carries the generated `<!-- AUTO-GENERATED from ... -->` banner. A
-`review/` or `ship/` you wrote yourself is left untouched by `./setup`,
-`gstack-relink`, and both prefix-mode flips, and the linker names it in the
-final summary. Rename or move yours, or switch modes (`./setup --prefix` /
-`--no-prefix`) so the names stop colliding. If you started your own skill from
-a generated gstack SKILL.md and then edited it, that file is moved to
-`~/.gstack/backups/skills/<timestamp>/<skill>/SKILL.md` before gstack's is
-linked in, never deleted.
+gstack's or carries the generated `<!-- AUTO-GENERATED from ... -->` banner. If
+you started your own skill from a generated gstack SKILL.md and then edited it,
+that file is moved to `~/.gstack/backups/skills/<timestamp>/<skill>/SKILL.md`
+before gstack's is linked in, never deleted.
 
 ## Install check (`gstack-doctor --check`) and the Capy installer
 
@@ -3552,7 +3558,7 @@ These codes come from `bin/gstack-clean`, which reclaims old codex scratch in `<
 `gstack-pr-wait <pr> [--repo owner/name] [--until green|ready|any-change]
 [--interval SECONDS] [--timeout MINUTES] [--exclude CHECK,...]` watches one pull request and prints
 one stdout line per real event, prefixed `#<pr>`; progress and recoverable
-errors go to stderr. `/land-and-deploy` runs it with `--until green`.
+errors go to stderr. `gstack-merge-pr` names it, with `--until green`, when checks are still running.
 Exit 0 means the `--until` condition is met or the PR merged; exit 1 and 2
 end with one of the two codes below. `green` gates on every check on the
 head, as `gstack-ci-gate` does, so the two never disagree. Both read every
@@ -3893,11 +3899,11 @@ These codes come from `bin/gstack-ci-audit` (`lib/ci-audit/*`). See [docs/ci-aud
 
 <a id="ci-audit-gh-api-error"></a>
 ### `CI_AUDIT_GH_API_ERROR`
-**Meaning.** The GitHub API returned an error during collection (exit 3). **Fix.** Check the HTTP status and `X-GitHub-Request-Id` printed on stderr, verify scopes, and rerun.
+**Meaning.** GitHub returned an error `/ci-audit` can't go on without: a refused request, or no answer for anything it asked (exit 3). When only some requests keep failing, `run` finishes with the rest and ends as `CI_AUDIT_TRUNCATED`. **Fix.** Check the HTTP status and `X-GitHub-Request-Id` printed on stderr, verify scopes, and rerun.
 
 <a id="ci-audit-truncated"></a>
 ### `CI_AUDIT_TRUNCATED`
-**Meaning.** History collection reached a call limit, deadline, or unsplittable 1-second burst so coverage is incomplete (exit 4). **Fix.** Raise `--max-list-calls`, `--max-job-calls`, or `--deadline-s`, or pass `--allow-partial` to accept a lower-bound report.
+**Meaning.** History collection reached a call limit, deadline, or unsplittable 1-second burst, or GitHub kept failing on some requests (5xx, timeout), so coverage is incomplete (exit 4). The report lists what is missing. **Fix.** After GitHub failures, run it again (finished job pages come from the cache); if the same requests fail again, pass `--allow-partial`. Otherwise raise `--max-list-calls`, `--max-job-calls`, or `--deadline-s`, or pass `--allow-partial` to accept a lower-bound report.
 
 <a id="ci-audit-incomplete"></a>
 ### `CI_AUDIT_INCOMPLETE`
